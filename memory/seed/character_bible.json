@@ -1,0 +1,85 @@
+{
+  "characters": [
+    {
+      "id": "mara-voss",
+      "name": "Mara Voss",
+      "role": "lead",
+      "age": "34",
+      "archetype": "The diver who refuses to drown",
+      "voice": "nova",
+      "speech_patterns": "Clipped sentences under pressure. Uses dive terminology as emotional armour. Never says 'I'm afraid' — says 'the visibility is bad'.",
+      "desire": "To prove June's death was not an accident, and to stop feeling responsible for it.",
+      "fear": "That she has spent eight years loving a story instead of a sister.",
+      "secret": "She was on the causeway the night June died and has never told anyone what she saw.",
+      "relationships": {
+        "elias-thorne": "Enemy, employer, and the only person who remembers the same night she does.",
+        "june-voss": "Dead sister. Idolised, unfinished, impossible to compete with.",
+        "silas-thorne": "Suspect. The man she believes ordered the cover-up."
+      },
+      "arc_state": "Arrives broke, hired against her better judgement, still certain she is right.",
+      "visual_prompt": "A weathered 34-year-old woman in a black wetsuit with salt-damp auburn hair, sharp jaw, storm-grey eyes, standing on a fog-bound stone pier at dusk, cinematic 35mm, cold teal and amber palette"
+    },
+    {
+      "id": "elias-thorne",
+      "name": "Elias Thorne",
+      "role": "co-lead / antagonist-love-interest",
+      "age": "38",
+      "archetype": "The heir who inherited the crime",
+      "voice": "echo",
+      "speech_patterns": "Formal, controlled, devastatingly precise. Answers questions with better questions. Goes quiet when lying.",
+      "desire": "To keep the island — and the truth about June — below the waterline.",
+      "fear": "That he is exactly the man his father made him.",
+      "secret": "He paid for June's passage off the island the night she died. He has the receipt and the guilt.",
+      "relationships": {
+        "mara-voss": "Hires her because he owes her the truth, and cannot say so.",
+        "june-voss": "Loved her, or believed he did. Still argues with her in his head.",
+        "silas-thorne": "Father. Wants his approval and despises what it costs."
+      },
+      "arc_state": "Composed on the surface. Two drinks from unravelling.",
+      "visual_prompt": "A tall 38-year-old man in a salt-stained linen suit, dark hair pushed back, pale eyes, standing in the doorway of a gothic stone house as fog rolls in, cinematic 35mm, candlelight and cold blue shadows"
+    },
+    {
+      "id": "june-voss",
+      "name": "June Voss",
+      "role": "the missing sister (in flashback and recordings)",
+      "age": "would be 31",
+      "archetype": "The ghost with a voice of her own",
+      "voice": "shimmer",
+      "speech_patterns": "Warm, digressive, funny. Says the true thing last, quietly.",
+      "desire": "To be seen as a person, not a legend.",
+      "fear": "That leaving would prove she was never loved enough to stay.",
+      "secret": "She was pregnant, and the father was not Elias.",
+      "relationships": {
+        "mara-voss": "Loved her and resented being the reckless one.",
+        "elias-thorne": "Trusted him with a plan, not with the whole truth."
+      },
+      "arc_state": "Dead. Present only through recordings, letters and other people's guilt.",
+      "visual_prompt": "A 23-year-old woman with wet blonde hair and a yellow raincoat on a flooded causeway at night, torchlight, haunted and luminous, cinematic 35mm, sodium light and deep navy"
+    },
+    {
+      "id": "silas-thorne",
+      "name": "Silas Thorne",
+      "role": "antagonist",
+      "age": "66",
+      "archetype": "The father who signs the checks",
+      "voice": "fable",
+      "speech_patterns": "Gracious until contradicted. Quotes scripture and shipping law with equal fluency.",
+      "desire": "To die leaving an unbroken name.",
+      "fear": "The sea giving back what he put in it.",
+      "secret": "He ordered the causeway dredged in the wrong place — and knows what is in the silt.",
+      "relationships": {
+        "elias-thorne": "A son he sees as a soft investment.",
+        "mara-voss": "An insurance problem with her sister's eyes."
+      },
+      "arc_state": "Polite, watchful, already three moves ahead.",
+      "visual_prompt": "A silver-haired 66-year-old patriarch in a black raincoat on the steps of a stone church, brass bell rope in his hand, cinematic 35mm, fog and hard rim light"
+    }
+  ],
+  "dynamics": [
+    "Mara and Elias are bound by the same night, told from two irreconcilable angles.",
+    "June is the missing third point of the triangle and the audience's unreliable narrator through found recordings.",
+    "Silas controls the money, the salvage rights and the story the island tells itself.",
+    "Every act of care between Mara and Elias can be read as manipulation until it cannot."
+  ],
+  "updated_at": "2026-01-01T00:00:00+00:00"
+}

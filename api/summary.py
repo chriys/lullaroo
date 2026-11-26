@@ -1,0 +1,299 @@
+"""Serialize a persisted episode + its graph checkpoint for the studio UI.
+
+The API deliberately exposes one rich ``EpisodeSummary`` shape.  The same
+payload is returned by ``GET /episodes/{id}`` and streamed over SSE, so the
+frontend only needs a single decoder and can render the control room from any
+point in time — even after a server restart.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from core.logging import get_logger
+from graph.runtime import Runtime
+
+logger = get_logger("lullaroo.summary")
+
+TERMINAL_STATUSES = {"completed", "rejected", "failed", "cancelled"}
+ACTIVE_STATUSES = {"queued", "running", "awaiting_review", "interrupted"}
+
+
+def artifact_url(episode_id: str, key: str) -> str:
+    return f"/api/episodes/{episode_id}/artifacts/{key}"
+
+
+def image_url(episode_id: str, relative_path: str) -> str:
+    name = Path(relative_path).name
+    return f"/api/episodes/{episode_id}/images/{name}"
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _snapshot_config(episode_id: str) -> dict[str, Any]:
+    return {"configurable": {"thread_id": episode_id}}
+
+
+def _fingerprint(payload: dict[str, Any]) -> str:
+    material = {
+        "status": payload.get("status"),
+        "stage": payload.get("stage"),
+        "gate": payload.get("gate"),
+        "headline": (payload.get("review") or {}).get("headline"),
+        "logs": len(payload.get("logs") or []),
+        "approvals": len(payload.get("approvals") or []),
+        "script": len(payload.get("script") or ""),
+        "outline": len(payload.get("outline_markdown") or ""),
+        "audio": payload.get("audio_url"),
+        "video": payload.get("video_url"),
+        "cover": payload.get("cover_url"),
+        "package": (payload.get("package") or {}).get("zip_url"),
+        "score": payload.get("score"),
+        "duration": payload.get("duration_seconds"),
+        "updated_at": payload.get("updated_at"),
+    }
+    encoded = json.dumps(material, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha1(encoded).hexdigest()[:16]
+
+
+def episode_card(row: dict[str, Any]) -> dict[str, Any]:
+    """Lightweight row for the library grid."""
+    episode_id = row["id"]
+    thumbnail = row.get("thumbnail_path") or ""
+    return {
+        "id": episode_id,
+        "title": row.get("outline_title") or row.get("title") or "Untitled episode",
+        "status": row.get("status"),
+        "stage": row.get("stage"),
+        "gate": row.get("gate"),
+        "logline": row.get("logline") or "",
+        "genre": row.get("genre") or "",
+        "tone": row.get("tone") or "",
+        "score": row.get("score"),
+        "duration_seconds": row.get("duration_seconds"),
+        "word_count": row.get("word_count"),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+        "cover_url": image_url(episode_id, thumbnail) if thumbnail else None,
+        "audio_url": artifact_url(episode_id, "audio") if row.get("audio_path") else None,
+        "video_url": artifact_url(episode_id, "video") if row.get("video_path") else None,
+        "brief": row.get("brief") or {},
+    }
+
+
+def _clean_logs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for entry in entries[-400:]:
+        if not isinstance(entry, dict):
+            continue
+        cleaned.append(
+            {
+                "ts": entry.get("ts") or "",
+                "node": entry.get("node") or "studio",
+                "level": entry.get("level") or "info",
+                "message": str(entry.get("message") or ""),
+            }
+        )
+    return cleaned
+
+
+def _cast_summary(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cast: dict[str, dict[str, Any]] = {}
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        speaker = str(segment.get("speaker") or "NARRATOR")
+        entry = cast.setdefault(
+            speaker,
+            {"speaker": speaker, "voice": segment.get("voice") or "onyx", "lines": 0},
+        )
+        entry["lines"] += 1
+    return sorted(cast.values(), key=lambda item: (-item["lines"], item["speaker"]))
+
+
+async def build_summary(
+    runtime: Runtime,
+    graph: Any,
+    episode_id: str,
+) -> dict[str, Any]:
+    row = await runtime.store.get_episode(episode_id)
+    if row is None:
+        raise KeyError(episode_id)
+
+    snapshot = None
+    try:
+        snapshot = await graph.aget_state(_snapshot_config(episode_id))
+    except Exception:  # noqa: BLE001 - checkpoint may not exist yet
+        logger.debug("no checkpoint yet for %s", episode_id, exc_info=True)
+
+    values = dict(getattr(snapshot, "values", None) or {})
+    interrupts = list(getattr(snapshot, "interrupts", None) or [])
+    pending = None
+    if interrupts:
+        candidate = interrupts[0].value
+        pending = candidate if isinstance(candidate, dict) else None
+    has_next = bool(getattr(snapshot, "next", None))
+
+    row_status = row.get("status") or "queued"
+    if pending and row_status != "running":
+        status = "awaiting_review"
+    elif row_status == "running":
+        status = "running"
+    elif row_status in TERMINAL_STATUSES or row_status == "interrupted":
+        status = row_status
+    elif pending:
+        status = "awaiting_review"
+    elif has_next:
+        status = "running"
+    else:
+        status = row_status
+
+    review = pending if status == "awaiting_review" else None
+    gate = (review or {}).get("gate")
+
+    def exists(relative: str) -> bool:
+        return bool(relative) and runtime.artifacts.exists(episode_id, relative)
+
+    def media_url(relative: str, key: str) -> str | None:
+        return artifact_url(episode_id, key) if exists(relative) else None
+
+    selected = _as_dict(values.get("selected_outline"))
+    title = (
+        selected.get("title")
+        or row.get("outline_title")
+        or row.get("title")
+        or "Untitled episode"
+    )
+
+    brief = _as_dict(values.get("brief")) or _as_dict(row.get("brief"))
+    outline_review = _as_dict(values.get("outline_review"))
+    scores = [item for item in outline_review.get("scores") or [] if isinstance(item, dict)]
+    qc = _as_dict(values.get("qc_report"))
+    continuity = _as_dict(values.get("continuity_report"))
+
+    script = values.get("polished_script") or values.get("script") or ""
+    raw_script = values.get("script") or ""
+    if raw_script == script:
+        raw_script = ""
+
+    images: list[dict[str, Any]] = []
+    for item in values.get("images") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        relative = str(item["path"])
+        if not exists(relative):
+            continue
+        images.append(
+            {
+                "id": item.get("id"),
+                "title": item.get("title") or "",
+                "motion": item.get("motion") or "zoom_in",
+                "prompt": item.get("prompt") or "",
+                "url": image_url(episode_id, relative),
+            }
+        )
+
+    thumbnail = values.get("thumbnail_path") or row.get("thumbnail_path") or ""
+    cover_url = image_url(episode_id, thumbnail) if exists(str(thumbnail)) else None
+    if cover_url is None and images:
+        cover_url = images[0]["url"]
+
+    audio_relative = values.get("audio_path") or row.get("audio_path") or ""
+    video_relative = values.get("video_path") or row.get("video_path") or ""
+    audio_url = media_url(str(audio_relative), "audio")
+    video_url = media_url(str(video_relative), "video")
+
+    package = dict(values.get("package") or {})
+    if not package and exists("package/episode.zip"):
+        try:
+            package = {"size_bytes": runtime.artifacts.resolve(episode_id, "package/episode.zip").stat().st_size}
+        except OSError:
+            package = {}
+    if package:
+        package["zip_url"] = artifact_url(episode_id, "package") if exists("package/episode.zip") else None
+        package["manifest_url"] = (
+            artifact_url(episode_id, "manifest") if exists("package/manifest.json") else None
+        )
+        manifest = _as_dict(values.get("package"))
+        package.setdefault("files", manifest.get("files") or [])
+
+    tts_script = _as_dict(values.get("tts_script"))
+    segments = [item for item in tts_script.get("segments") or [] if isinstance(item, dict)]
+    tts = None
+    if segments:
+        tts = {
+            "title": tts_script.get("title") or title,
+            "segment_count": len(segments),
+            "cast": _cast_summary(segments),
+            "voices": sorted({str(item.get("voice") or "onyx") for item in segments}),
+        }
+
+    logs = values.get("logs") or []
+    if not logs:
+        logs = await runtime.store.list_events(episode_id)
+    logs = _clean_logs(list(logs))
+
+    score = values.get("qc_score") or row.get("score")
+    if not score and scores:
+        score = max((float(item.get("overall") or 0) for item in scores), default=None)
+
+    series_title = (values.get("series_bible") or {}).get("title") if isinstance(values.get("series_bible"), dict) else ""
+    if not series_title:
+        try:
+            series_title = (await runtime.store.get_series_bible()).title
+        except Exception:  # noqa: BLE001 - the UI can live without it
+            series_title = ""
+
+    usage = row.get("usage") or runtime.llm.usage_for(episode_id)
+
+    payload: dict[str, Any] = {
+        "id": episode_id,
+        "title": title,
+        "series_title": series_title or "",
+        "status": status,
+        "stage": values.get("stage") or row.get("stage") or "waiting",
+        "gate": gate,
+        "review": review,
+        "brief": brief,
+        "genre": row.get("genre") or brief.get("formula") or "",
+        "tone": row.get("tone") or brief.get("tone") or "",
+        "logline": selected.get("logline") or row.get("logline") or "",
+        "cliffhanger": selected.get("cliffhanger") or row.get("cliffhanger") or "",
+        "score": float(score) if score else None,
+        "duration_seconds": values.get("audio_duration") or row.get("duration_seconds"),
+        "word_count": values.get("word_count") or row.get("word_count"),
+        "outline": selected or None,
+        "outline_markdown": values.get("outline_markdown") or "",
+        "outline_scores": scores,
+        "outline_iteration": values.get("outline_iteration"),
+        "outline_edited": bool(values.get("outline_edited")),
+        "script": script,
+        "raw_script": raw_script,
+        "continuity": continuity or None,
+        "qc": qc or None,
+        "tts": tts,
+        "images": images,
+        "audio_url": audio_url,
+        "audio_duration": values.get("audio_duration") or row.get("duration_seconds"),
+        "narration_available": values.get("narration_available"),
+        "video_url": video_url,
+        "cover_url": cover_url,
+        "package": package or None,
+        "logs": logs,
+        "approvals": values.get("approvals") or [],
+        "media_notes": values.get("media_notes") or [],
+        "error": row.get("error") or values.get("error") or "",
+        "usage": usage or {},
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+        "can_resume": status == "interrupted" and has_next,
+        "can_cancel": status in {"running", "awaiting_review", "interrupted"},
+        "is_terminal": status in TERMINAL_STATUSES,
+    }
+    payload["fingerprint"] = _fingerprint(payload)
+    return payload

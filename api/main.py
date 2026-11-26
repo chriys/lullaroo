@@ -1,0 +1,120 @@
+"""Lullaroo API entry point.
+
+Run locally with:
+
+    uv run uvicorn api.main:app --reload --port 8000
+
+The graph checkpointer (``AsyncSqliteSaver``) is opened for the lifetime of the
+process, so runs survive browser refreshes, API restarts and partial failures.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from api.routes import router
+from core.config import get_settings
+from core.llm import LLMGateway
+from core.logging import configure_logging, get_logger
+from graph.build import build_graph
+from graph.runner import RunManager
+from graph.runtime import Runtime
+from memory.store import MemoryStore
+from tools.artifacts import ArtifactStore
+from tools.images import ImageTool
+from tools.tts import TTSTool
+from tools.video import VideoTool
+
+logger = get_logger("lullaroo.api")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    configure_logging()
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    store = MemoryStore(settings)
+    await store.init()
+    llm = LLMGateway(settings)
+    runtime = Runtime(
+        settings=settings,
+        llm=llm,
+        store=store,
+        artifacts=ArtifactStore(settings.episodes_dir),
+        tts=TTSTool(settings),
+        images=ImageTool(settings),
+        video=VideoTool(settings),
+    )
+
+    saver_cm = AsyncSqliteSaver.from_conn_string(str(settings.checkpoint_path))
+    saver = await saver_cm.__aenter__()
+    graph = build_graph(runtime, checkpointer=saver)
+    manager = RunManager(graph, runtime)
+
+    interrupted = await store.mark_stale_runs_interrupted()
+    if interrupted:
+        logger.warning("marked %d stale run(s) interrupted", interrupted)
+
+    app.state.settings = settings
+    app.state.runtime = runtime
+    app.state.graph = graph
+    app.state.manager = manager
+
+    logger.info(
+        "Lullaroo ready · provider=%s model=%s demo=%s tts=%s images=%s",
+        settings.llm_provider,
+        settings.llm_name,
+        settings.is_demo,
+        settings.tts_available,
+        settings.images_available,
+    )
+    try:
+        yield
+    finally:
+        logger.info("Shutting down Lullaroo")
+        await manager.shutdown()
+        await runtime.aclose()
+        try:
+            await saver_cm.__aexit__(None, None, None)
+        finally:
+            await store.close()
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="Lullaroo Studio API",
+        version=settings.app_version,
+        description="Multi-agent audio drama production line",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition"],
+    )
+    app.include_router(router)
+
+    @app.get("/")
+    async def index() -> dict[str, str]:
+        return {
+            "app": settings.app_name,
+            "version": settings.app_version,
+            "docs": "/docs",
+            "api": "/api/health",
+            "studio": "http://localhost:3000",
+        }
+
+    return app
+
+
+app = create_app()
