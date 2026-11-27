@@ -52,8 +52,10 @@ export function EpisodeCard({ episode }: { episode: EpisodeCardType }) {
       <div className="p-5">
         <div className="flex items-center justify-between gap-3">
           <p className="eyebrow truncate text-amber/70">
-            {episode.genre || "Audio drama"}
-            {episode.tone ? <span className="text-faint/50"> · {episode.tone}</span> : null}
+            {episode.series_title || episode.genre || "Audio drama"}
+            {episode.genre && episode.series_title ? (
+              <span className="text-faint/50"> · {episode.genre}</span>
+            ) : null}
           </p>
           <span className="shrink-0 font-mono text-[0.52rem] uppercase tracking-[0.12em] text-faint">
             {relativeTime(episode.updated_at ?? episode.created_at)}
@@ -77,7 +79,9 @@ export function EpisodeCard({ episode }: { episode: EpisodeCardType }) {
             )}
           </span>
           <span className="font-mono text-[0.52rem] uppercase tracking-[0.14em] text-faint/70">
-            {episode.id}
+            {episode.episode_number
+              ? `EP ${String(episode.episode_number).padStart(2, "0")}`
+              : episode.id}
           </span>
         </div>
       </div>

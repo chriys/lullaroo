@@ -6,6 +6,7 @@ import { BiblesStrip } from "@/components/dashboard/BiblesStrip";
 import { Hero } from "@/components/dashboard/Hero";
 import { Stats } from "@/components/dashboard/Stats";
 import { EpisodeCard } from "@/components/episodes/EpisodeCard";
+import { SeriesCard } from "@/components/series/SeriesCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { SectionHeading } from "@/components/ui/SectionHeading";
@@ -14,24 +15,32 @@ import { formatLongDate } from "@/lib/format";
 import type {
   BiblesResponse,
   EpisodeCard as EpisodeCardType,
+  SeriesCard as SeriesCardType,
   StudioConfig,
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function StudioPage() {
-  const [episodesResult, biblesResult, configResult] = await Promise.allSettled([
+  const [episodesResult, seriesResult, configResult] = await Promise.allSettled([
     api.listEpisodes(100),
-    api.bibles(),
+    api.listSeries(),
     api.config(),
   ]);
 
   const episodes: EpisodeCardType[] =
     episodesResult.status === "fulfilled" ? episodesResult.value.episodes : [];
-  const bibles: BiblesResponse | null =
-    biblesResult.status === "fulfilled" ? biblesResult.value : null;
+  const series: SeriesCardType[] =
+    seriesResult.status === "fulfilled" ? seriesResult.value.series : [];
   const config: StudioConfig | null =
     configResult.status === "fulfilled" ? configResult.value : null;
+
+  let bibles: BiblesResponse | null = null;
+  try {
+    bibles = await api.bibles(series[0]?.id);
+  } catch {
+    bibles = null;
+  }
 
   const featured =
     episodes.find((episode) => episode.status === "awaiting_review") ??
@@ -80,6 +89,54 @@ export default async function StudioPage() {
         <>
           <Hero episode={featured} />
           <Stats episodes={episodes} />
+
+          <section className="mt-12">
+            <SectionHeading
+              eyebrow="The worlds"
+              title="Series in the room"
+              description="Every world carries its own canon, cast, season question and genre engine."
+              action={
+                <div className="flex items-center gap-3">
+                  <Link
+                    href="/series/new"
+                    className="flex items-center gap-1.5 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[0.72rem] text-amber transition hover:border-amber/40"
+                  >
+                    <Plus className="size-3.5" />
+                    New series
+                  </Link>
+                  <Link
+                    href="/series"
+                    className="group flex items-center gap-2 text-[0.76rem] text-muted transition hover:text-cream"
+                  >
+                    All series
+                    <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </Link>
+                </div>
+              }
+            />
+            {series.length ? (
+              <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                {series.slice(0, 3).map((item) => (
+                  <SeriesCard key={item.id} series={item} />
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                icon={ArrowUpRight}
+                title="No worlds yet."
+                description="Choose a genre engine, generate a concept and greenlight the first series."
+                action={
+                  <Link
+                    href="/series/new"
+                    className="inner-light inline-flex h-10 items-center gap-2 rounded-lg bg-gradient-to-b from-amber-bright via-amber to-[#d7a45e] px-4 text-[0.78rem] font-semibold text-ink"
+                  >
+                    Create a series
+                  </Link>
+                }
+              />
+            )}
+          </section>
+
           <ActiveProductions initial={episodes} />
 
           <section className="mt-12">
@@ -116,7 +173,7 @@ export default async function StudioPage() {
             )}
           </section>
 
-          <BiblesStrip bibles={bibles} config={config} />
+          <BiblesStrip bibles={bibles} config={config} seriesId={series[0]?.id} />
         </>
       )}
     </div>

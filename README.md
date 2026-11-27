@@ -1,8 +1,12 @@
 # Lullaroo
 
 **A LangGraph multi-agent studio for daily audio drama.**
-Brief a room of specialist agents, hold four human gates, and ship an episode with
-narration, animated picture, and a downloadable package.
+Create a series from a curated genre engine, greenlight a concept, then brief a room
+of specialist agents through four human gates and ship episodes with narration,
+animated picture, and a downloadable package.
+
+Lullaroo is **multi-series by design**: every world has its own genre engine, series
+bible, cast, season question, continuity ledger and episode archive.
 
 <!-- The web studio lives in `frontend/`; the production line in the Python packages. -->
 
@@ -21,6 +25,37 @@ One brief becomes a complete episode:
 
 Four human gates interrupt the graph: **outline → polished script → picture & sound → final approval**.
 Every gate can be approved, edited inline, regenerated with notes, or rejected.
+
+---
+
+## A series before an episode
+
+The studio starts at the **series shelf** (`/series`), not at a blank brief.
+
+1. **Choose a genre engine** — 18 curated engines spanning romance + mystery,
+   romance + thriller, revenge + social commentary, romantasy, dark academia,
+   influencer mystery, time-loop romance, dystopian found family, heists,
+   fake dating, cozy supernatural, celebrity romance, reality death games and more.
+   Each engine carries a promise, audience tension, season question, episode loop,
+   tropes, chemistry, visual/voice signature and pitfalls.
+2. **Shape the season** — audience, platform, episode length, season length,
+   heat/tension/humour and director notes.
+3. **Compare three concepts** — the Concept Strategist returns three distinct
+   greenlight-ready ideas with adult leads, a season arc, world rules, a pilot-worthy
+   promise and a score across hook, trope clarity, emotional pull, serial engine,
+   audience fit and freshness.
+4. **Greenlight** — the chosen concept is scaffolded into a **series bible** and
+   **character bible**. You can edit every field later.
+5. **Brief an episode** — the composer inherits the series genre, tone, length and
+   next season-arc beat. Every episode, cast change, continuity check and canon entry
+   stays inside that series.
+
+Genre engines are curated hypotheses, never a promise of virality. The catalog is
+dated and meant to be refreshed by an editor; the room still has to earn the hook,
+the chemistry and the cliffhanger.
+
+Existing databases migrate in place: the original Salt House bible becomes series
+`#1` and prior episodes are assigned to it automatically.
 
 ---
 
@@ -108,6 +143,7 @@ The API is at **http://127.0.0.1:8000** (docs at `/docs`, health at `/api/health
 
 | Agent | Job |
 | --- | --- |
+| Concept Strategist | Turns a genre engine into three greenlight-ready series concepts and their bibles |
 | Series Architect | Tends the world, season arc and canon ledger between episodes |
 | Character Bible Keeper | Locks the cast, voices, secrets and relationships |
 | Episode Plotter | Proposes scored candidate outlines |
@@ -138,11 +174,12 @@ Every decision is recorded in the episode's approval history and room log.
 ## Architecture
 
 ```
-api/          FastAPI surface: lifecycle, resume, artifacts, SSE, bibles
+api/          FastAPI surface: series, concepts, lifecycle, resume, artifacts, SSE
+              genres.py = the curated genre-engine catalog
 graph/        LangGraph state, nodes, conditional edges, checkpointer runner
 agents/       One module per specialist agent + the deterministic demo engine
 tools/        ArtifactStore, OpenAI TTS, Flux images, ffmpeg/Ken Burns, packaging
-memory/       SQLite store, Pydantic contracts, seed bibles
+memory/       SQLite store (series-scoped), Pydantic contracts, seed bibles
 core/         Settings, LLM gateway, logging, utilities
 frontend/     Next.js 15 studio (App Router, Tailwind v4, framer-motion)
 scripts/      Probe utilities for media/API experiments
@@ -153,8 +190,9 @@ tests/        Routing, artifact safety, summary contract, JSON repair
   A browser refresh, API restart, or interrupted run can be resumed from the room.
 - **Human-in-the-loop.** Gates use LangGraph `interrupt()`; decisions arrive via
   `POST /api/episodes/{id}/resume` and resume the same thread.
-- **Persistent memory.** Series bible, character bible, episode cards and event logs
-  live in `data/runtime/lullaroo.db`; bibles are mirrored to readable JSON files.
+- **Persistent memory.** Series records, per-series bibles, episode cards and event
+  logs live in `data/runtime/lullaroo.db`; bibles are mirrored to readable JSON files
+  under `data/runtime/bibles/<series>/`.
 - **Live control room.** The API exposes an SSE stream that pushes a new
   `EpisodeSummary` whenever the fingerprint changes; the frontend also falls back to polling.
 
@@ -205,8 +243,18 @@ two outline candidates and five frames per episode by default.
 | --- | --- | --- |
 | `GET` | `/api/health` | Engine status, feature flags, episode counts |
 | `GET` | `/api/config` | Formulas, tones, lengths, voices, thresholds |
-| `GET` | `/api/episodes` | Episode library (limit/offset) |
-| `POST` | `/api/episodes` | Brief a new episode and start the graph |
+| `GET` | `/api/genres` | Curated genre engines + catalog review date |
+| `GET` | `/api/series` | Series shelf with counts, engine and cover |
+| `POST` | `/api/series/ideas` | Generate three concepts from a genre engine |
+| `POST` | `/api/series` | Greenlight a concept and scaffold both bibles |
+| `GET` | `/api/series/{id}` | Series detail, bibles and metadata |
+| `PATCH` | `/api/series/{id}` | Update title/logline/audience or archive/restore |
+| `GET` | `/api/series/{id}/episodes` | Episodes scoped to the series |
+| `GET` | `/api/series/{id}/bibles` | Scoped series + character bibles |
+| `GET`/`PUT` | `/api/series/{id}/bibles/series` | Series bible |
+| `GET`/`PUT` | `/api/series/{id}/bibles/characters` | Character bible |
+| `GET` | `/api/episodes` | Library (`limit`, `offset`, optional `series_id`) |
+| `POST` | `/api/episodes` | Brief an episode (`series_id` required in the UI) |
 | `GET` | `/api/episodes/{id}` | Rich episode summary + current gate |
 | `GET` | `/api/episodes/{id}/stream` | SSE state stream |
 | `POST` | `/api/episodes/{id}/resume` | Human gate decision (`approve`, `edit`, …) |
@@ -214,8 +262,7 @@ two outline candidates and five frames per episode by default.
 | `POST` | `/api/episodes/{id}/cancel` | Stop the run |
 | `GET` | `/api/episodes/{id}/artifacts/{key}` | Script, audio, video, package, … |
 | `GET` | `/api/episodes/{id}/images/{name}` | Generated stills |
-| `GET`/`PUT` | `/api/bibles/series` | Series bible |
-| `GET`/`PUT` | `/api/bibles/characters` | Character bible |
+| `GET`/`PUT` | `/api/bibles/…?series_id=` | Legacy aliases, scoped by series |
 
 ---
 
@@ -223,14 +270,17 @@ two outline candidates and five frames per episode by default.
 
 A warm, cinematic control room rather than a dashboard:
 
-- **Studio** — featured episode, live production line, canon and engine memory.
-- **Brief composer** — formula cards with tension/heat meters, tone, length,
-  open threads and a live brief preview.
+- **Studio** — featured episode, live production line, series shelf and engine memory.
+- **Series shelf** — every world with status, genre engine, episode/canon/cast counts.
+- **Greenlight wizard** — genre engine → audience/format → three scored concepts →
+  greenlight; scaffolds both bibles.
+- **Brief composer** — choose the series first; formula cards, tone, length, open
+  threads and a live brief preview, preloaded from the next season-arc beat.
 - **Production room** — stage rail, outline scoring, manuscript, cast, picture,
   room log, audio player, critic report, approval history, and the active gate.
-- **Bibles** — editable series bible, canon ledger, and the full cast with voices,
-  desires, fears, secrets and relationships.
-- **Archive** — searchable shelf with status filters and live updates.
+- **Bibles** — scoped series bible, season question, tropes, production signature,
+  canon ledger, and the full cast with voices, desires, fears and relationships.
+- **Archive** — searchable shelf with status and series filters, live updates.
 
 Stack: Next.js 15 (App Router) · React 19 · Tailwind CSS v4 · framer-motion ·
 lucide-react · react-markdown. Instrument Serif + Inter + IBM Plex Mono.
@@ -254,9 +304,9 @@ for catching configuration mistakes.
 
 ```
 data/runtime/
-  lullaroo.db              series + character bibles, episodes, events
+  lullaroo.db              series, scoped bibles, episodes, events
   checkpoints.sqlite       LangGraph resumable state
-  bibles/                  readable mirrors of both bibles
+  bibles/<series-id>/      readable mirrors of both bibles
   episodes/<episode-id>/
     outline.md  outline_candidates.json  outline_review.json
     script.md  polished_script.md  continuity.json  critic.json

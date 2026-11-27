@@ -87,8 +87,40 @@ def _brief(state: EpisodeState) -> EpisodeBrief:
     return EpisodeBrief.model_validate(state["brief"])
 
 
+SERIES_METADATA_FIELDS = (
+    "engine_id",
+    "audience",
+    "platform",
+    "format",
+    "season_question",
+    "episode_loop",
+    "tropes",
+    "visual_signature",
+    "voice_signature",
+    "content_notes",
+    "target_length_minutes",
+    "season_length",
+    "release_cadence",
+    "heat",
+    "tension",
+    "humor",
+)
+
+
+def _series_id(state: EpisodeState) -> str:
+    return state.get("series_id") or "salt-house"
+
+
 def _series(state: EpisodeState) -> SeriesBible:
     return SeriesBible.model_validate(state.get("series_bible") or {})
+
+
+def _preserve_series_metadata(updated: SeriesBible, current: SeriesBible) -> SeriesBible:
+    """Do not let an architect pass wipe the series' showrunner settings."""
+    for field in SERIES_METADATA_FIELDS:
+        if field not in updated.model_fields_set:
+            setattr(updated, field, getattr(current, field))
+    return updated
 
 
 def _characters(state: EpisodeState) -> CharacterBible:
@@ -142,11 +174,13 @@ def _episode_id(state: EpisodeState) -> str:
 # ---------------------------------------------------------------------- early
 async def prepare(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     brief = _brief(state)
-    series = await rt.store.get_series_bible()
-    characters = await rt.store.get_character_bible()
-    history = await rt.store.recent_history(4)
+    series_id = _series_id(state)
+    series = await rt.store.get_series_bible(series_id)
+    characters = await rt.store.get_character_bible(series_id)
+    history = await rt.store.recent_history(4, series_id=series_id)
     engine = "demo engine" if rt.settings.is_demo else rt.settings.llm_name
     return {
+        "series_id": series_id,
         "series_bible": series.model_dump(),
         "character_bible": characters.model_dump(),
         "history": history,
@@ -171,7 +205,8 @@ async def architect(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     updated = await series_architect.run(
         _agent_ctx(rt), brief=brief, bible=current, history=state.get("history", [])
     )
-    saved = await rt.store.save_series_bible(updated)
+    updated = _preserve_series_metadata(updated, current)
+    saved = await rt.store.save_series_bible(_series_id(state), updated)
     return {
         "series_bible": saved.model_dump(),
         "status": "running",
@@ -331,7 +366,7 @@ async def character_bible(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         characters=_characters(state),
         outline_markdown=state.get("outline_markdown", ""),
     )
-    saved = await rt.store.save_character_bible(characters)
+    saved = await rt.store.save_character_bible(_series_id(state), characters)
     voices = [character.voice for character in saved.characters]
     duplicate = len(voices) != len(set(voices))
     message = f"Cast locked · {len(saved.characters)} character(s) with speaking roles"
@@ -735,14 +770,16 @@ async def packager(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     brief = _brief(state)
     series = _series(state)
     outline = _outline(state)
-    characters = await rt.store.get_character_bible()
-    series_now = await rt.store.get_series_bible()
+    characters = await rt.store.get_character_bible(_series_id(state))
+    series_now = await rt.store.get_series_bible(_series_id(state))
     rt.artifacts.write_json(episode_id, "package/bibles/series_bible.json", series_now.model_dump())
     rt.artifacts.write_json(
         episode_id, "package/bibles/character_bible.json", characters.model_dump()
     )
     manifest = EpisodeManifest(
         episode_id=episode_id,
+        series_id=_series_id(state),
+        episode_number=state.get("episode_number"),
         title=outline.title,
         series_title=series.title,
         logline=outline.logline,
@@ -821,11 +858,11 @@ async def final_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
 
 async def finalize(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     outline = _outline(state)
-    series = await rt.store.get_series_bible()
+    series = await rt.store.get_series_bible(_series_id(state))
     entry = f"{outline.title} — {outline.cliffhanger}"
     if entry not in series.continuity_ledger:
         series.continuity_ledger.append(entry)
-    await rt.store.save_series_bible(series)
+    await rt.store.save_series_bible(_series_id(state), series)
     return {
         "series_bible": series.model_dump(),
         "title": outline.title,

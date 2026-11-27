@@ -1,12 +1,17 @@
 import type {
   BiblesResponse,
   CharacterBible,
+  ConceptIdeasInput,
   CreateEpisodeInput,
   EpisodeCard,
   EpisodeSummary,
+  GenreEngine,
   HealthReport,
   ResumeInput,
   SeriesBible,
+  SeriesCard,
+  SeriesConcept,
+  SeriesDetail,
   StudioConfig,
 } from "./types";
 
@@ -88,12 +93,55 @@ export const api = {
   config: () => request<StudioConfig>("/config"),
   health: () => request<HealthReport>("/health"),
 
-  listEpisodes: (limit = 50, offset = 0) =>
+  listEpisodes: (limit = 50, offset = 0, seriesId?: string) =>
     request<{ episodes: EpisodeCard[]; count: number }>(
-      `/episodes?limit=${limit}&offset=${offset}`,
+      `/episodes?limit=${limit}&offset=${offset}${
+        seriesId ? `&series_id=${encodeURIComponent(seriesId)}` : ""
+      }`,
     ),
 
   episode: (id: string) => request<EpisodeSummary>(`/episodes/${id}`),
+
+  genres: () => request<{ genres: GenreEngine[]; last_reviewed: string }>("/genres"),
+
+  listSeries: (includeArchived = true) =>
+    request<{ series: SeriesCard[]; count: number }>(
+      `/series?include_archived=${includeArchived}`,
+    ),
+
+  series: (id: string) => request<SeriesDetail>(`/series/${encodeURIComponent(id)}`),
+
+  seriesEpisodes: (id: string, limit = 50, offset = 0) =>
+    request<{ episodes: EpisodeCard[]; count: number }>(
+      `/series/${encodeURIComponent(id)}/episodes?limit=${limit}&offset=${offset}`,
+    ),
+
+  seriesBibles: (id: string) =>
+    request<BiblesResponse>(`/series/${encodeURIComponent(id)}/bibles`),
+
+  generateSeriesIdeas: (body: ConceptIdeasInput) =>
+    request<{
+      concepts: SeriesConcept[];
+      meta: { engine_ids: string[]; last_reviewed: string; disclaimer: string };
+    }>("/series/ideas", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  createSeries: (concept: SeriesConcept) =>
+    request<{ series: SeriesCard }>("/series", {
+      method: "POST",
+      body: JSON.stringify({ concept }),
+    }),
+
+  updateSeries: (
+    id: string,
+    body: Partial<Pick<SeriesCard, "status" | "title" | "logline" | "audience" | "platform" | "release_cadence">>,
+  ) =>
+    request<{ series: SeriesCard }>(`/series/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
 
   createEpisode: (body: CreateEpisodeInput) =>
     request<{ id: string; status: string; stream: string }>("/episodes", {
@@ -115,19 +163,25 @@ export const api = {
       method: "POST",
     }),
 
-  bibles: () => request<BiblesResponse>("/bibles"),
+  bibles: (seriesId?: string) =>
+    request<BiblesResponse>(
+      `/bibles${seriesId ? `?series_id=${encodeURIComponent(seriesId)}` : ""}`,
+    ),
 
-  saveSeriesBible: (body: SeriesBible) =>
-    request<SeriesBible>("/bibles/series", {
+  saveSeriesBible: (seriesId: string, body: SeriesBible) =>
+    request<SeriesBible>(`/series/${encodeURIComponent(seriesId)}/bibles/series`, {
       method: "PUT",
       body: JSON.stringify(body),
     }),
 
-  saveCharacterBible: (body: CharacterBible) =>
-    request<CharacterBible>("/bibles/characters", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+  saveCharacterBible: (seriesId: string, body: CharacterBible) =>
+    request<CharacterBible>(
+      `/series/${encodeURIComponent(seriesId)}/bibles/characters`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    ),
 };
 
 export function errorMessage(error: unknown): string {

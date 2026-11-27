@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowLeft,
   BookOpenText,
   Check,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -36,7 +38,7 @@ const AVATARS = [
   "from-amber/20 to-sage/15 text-amber-bright",
 ];
 
-export function BiblesView() {
+export function BiblesView({ seriesId }: { seriesId: string }) {
   const { toast } = useToast();
   const [data, setData] = useState<BiblesResponse | null>(null);
   const [draft, setDraft] = useState<SeriesBible | null>(null);
@@ -49,7 +51,7 @@ export function BiblesView() {
     setLoading(true);
     setError(null);
     try {
-      const next = await api.bibles();
+      const next = await api.bibles(seriesId);
       setData(next);
       setDraft(next.series);
     } catch (loadError) {
@@ -72,7 +74,7 @@ export function BiblesView() {
     if (!draft || saving) return;
     setSaving(true);
     try {
-      const saved = await api.saveSeriesBible(draft);
+      const saved = await api.saveSeriesBible(seriesId, draft);
       setDraft(saved);
       setData((current) => (current ? { ...current, series: saved } : current));
       toast({
@@ -123,9 +125,16 @@ export function BiblesView() {
 
   return (
     <div className="pb-4">
+      <Link
+        href={`/series/${seriesId}`}
+        className="group mb-5 inline-flex items-center gap-1.5 font-mono text-[0.54rem] uppercase tracking-[0.16em] text-faint transition hover:text-cream"
+      >
+        <ArrowLeft className="size-3.5 transition-transform group-hover:-translate-x-0.5" />
+        Back to the series
+      </Link>
       <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="eyebrow text-amber/80">The canon</p>
+          <p className="eyebrow text-amber/80">The canon · {data.series.title}</p>
           <h1 className="display mt-3 text-[2.8rem] leading-[0.98] text-cream sm:text-[3.3rem]">
             What the room <em className="italic text-amber-bright">remembers.</em>
           </h1>
@@ -246,6 +255,135 @@ export function BiblesView() {
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label className="label" htmlFor="series-question">
+                    Season question
+                  </label>
+                  <input
+                    id="series-question"
+                    className="field"
+                    value={draft.season_question}
+                    onChange={(event) => patch({ season_question: event.target.value })}
+                    placeholder="The question the whole season must answer."
+                  />
+                </div>
+                <div>
+                  <label className="label" htmlFor="series-loop">
+                    Episode loop
+                  </label>
+                  <textarea
+                    id="series-loop"
+                    className="field min-h-[72px] resize-y"
+                    value={draft.episode_loop}
+                    onChange={(event) => patch({ episode_loop: event.target.value })}
+                    placeholder="The repeatable engine of every episode."
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor="series-audience">
+                      Audience
+                    </label>
+                    <input
+                      id="series-audience"
+                      className="field"
+                      value={draft.audience}
+                      onChange={(event) => patch({ audience: event.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-platform">
+                      Platform
+                    </label>
+                    <input
+                      id="series-platform"
+                      className="field"
+                      value={draft.platform}
+                      onChange={(event) => patch({ platform: event.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-length">
+                      Episode length
+                    </label>
+                    <input
+                      id="series-length"
+                      type="number"
+                      min={3}
+                      max={45}
+                      className="field"
+                      value={draft.target_length_minutes}
+                      onChange={(event) =>
+                        patch({ target_length_minutes: Number(event.target.value) || 15 })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-season-length">
+                      Season length
+                    </label>
+                    <input
+                      id="series-season-length"
+                      type="number"
+                      min={1}
+                      max={52}
+                      className="field"
+                      value={draft.season_length}
+                      onChange={(event) =>
+                        patch({ season_length: Number(event.target.value) || 8 })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-cadence">
+                      Cadence
+                    </label>
+                    <input
+                      id="series-cadence"
+                      className="field"
+                      value={draft.release_cadence}
+                      onChange={(event) => patch({ release_cadence: event.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-format">
+                      Format
+                    </label>
+                    <input
+                      id="series-format"
+                      className="field"
+                      value={draft.format}
+                      onChange={(event) => patch({ format: event.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {(
+                    [
+                      ["heat", "Heat", draft.heat],
+                      ["tension", "Tension", draft.tension],
+                      ["humor", "Humour", draft.humor],
+                    ] as const
+                  ).map(([key, label, value]) => (
+                    <label key={key} className="rounded-xl border border-white/[0.07] bg-black/20 p-3">
+                      <span className="label">{label}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={5}
+                        value={value}
+                        onChange={(event) => patch({ [key]: Number(event.target.value) })}
+                        className="mt-2 w-full accent-[#e9b872]"
+                      />
+                      <span className="mt-1 block text-right font-mono text-[0.55rem] text-amber/80">
+                        {value}/5
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
 
               <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
@@ -300,6 +438,39 @@ export function BiblesView() {
                 onChange={(motifs) => patch({ motifs })}
                 placeholder="Salt on the windows, a stopped clock."
               />
+              <ListCard
+                title="Tropes"
+                hint="The promises the audience came for. Use them; don't let them use you."
+                items={draft.tropes}
+                onChange={(tropes) => patch({ tropes })}
+                placeholder="forced proximity, secret identity"
+              />
+              <div className="panel space-y-4 p-5">
+                <div className="flex items-center gap-2">
+                  <BookOpenText className="size-3.5 text-sage/70" />
+                  <p className="eyebrow">Production signature</p>
+                </div>
+                {(
+                  [
+                    ["visual_signature", "Visual signature", "Palette, lens, recurring images."],
+                    ["voice_signature", "Voice signature", "Narration, sound design, silence."],
+                    ["content_notes", "Content notes", "Rating, warnings, audience guardrails."],
+                  ] as const
+                ).map(([key, label, hint]) => (
+                  <div key={key}>
+                    <label className="label" htmlFor={`series-${key}`}>
+                      {label}
+                    </label>
+                    <textarea
+                      id={`series-${key}`}
+                      className="field min-h-[70px] resize-y"
+                      value={draft[key]}
+                      placeholder={hint}
+                      onChange={(event) => patch({ [key]: event.target.value })}
+                    />
+                  </div>
+                ))}
+              </div>
               <div className="panel p-5">
                 <div className="flex items-center gap-2">
                   <ScrollText className="size-3.5 text-amber/70" />

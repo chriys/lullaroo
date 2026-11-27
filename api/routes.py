@@ -16,9 +16,18 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
+from agents import concept_strategist
+from agents.base import AgentContext
+from api.genres import LAST_REVIEWED, get_genre, public_genres
 from api.presets import FORMULAS, LENGTH_OPTIONS, TONE_PRESETS
-from api.schemas import CreateEpisodeRequest, ResumeRequest
-from api.summary import artifact_url, build_summary, episode_card
+from api.schemas import (
+    ConceptIdeasRequest,
+    CreateEpisodeRequest,
+    CreateSeriesRequest,
+    ResumeRequest,
+    UpdateSeriesRequest,
+)
+from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
 from core.utils import now_iso, slugify
 from graph.runner import TERMINAL_STATUSES, RunConflict
 from graph.state import EpisodeState
@@ -28,6 +37,7 @@ from memory.models import (
     EpisodeBrief,
     SeriesBible,
 )
+from memory.store import DEFAULT_SERIES_ID
 
 router = APIRouter(prefix="/api")
 
@@ -76,6 +86,45 @@ async def _require_episode(request: Request, episode_id: str) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail="Episode not found")
     return row
+
+
+async def _require_series(request: Request, series_id: str) -> dict[str, Any]:
+    record = await _runtime(request).store.get_series(series_id)
+    if record is None:
+        record = await _runtime(request).store.find_series_by_slug(series_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Series not found")
+    return record
+
+
+async def _series_cards(
+    request: Request, records: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    runtime = _runtime(request)
+    records = records if records is not None else await runtime.store.list_series()
+    cards: list[dict[str, Any]] = []
+    for record in records:
+        series_id = record["id"]
+        counts = await runtime.store.series_counts(series_id)
+        characters = await runtime.store.get_character_bible(series_id)
+        latest = await runtime.store.latest_episode(series_id)
+        cover_url = None
+        if latest and latest.get("thumbnail_path"):
+            cover_url = image_url(latest["id"], str(latest["thumbnail_path"]))
+        cards.append(
+            series_card(
+                record,
+                counts=counts,
+                cast_count=len(characters.characters),
+                cover_url=cover_url,
+            )
+        )
+    return cards
+
+
+async def _series_card(request: Request, record: dict[str, Any]) -> dict[str, Any]:
+    cards = await _series_cards(request, [record])
+    return cards[0]
 
 
 # --------------------------------------------------------------------- engine
@@ -128,21 +177,185 @@ async def config(request: Request) -> dict[str, Any]:
     }
 
 
+# -------------------------------------------------------------------- genres
+@router.get("/genres")
+async def genres() -> dict[str, Any]:
+    return {"genres": public_genres(), "last_reviewed": LAST_REVIEWED}
+
+
+# -------------------------------------------------------------------- series
+@router.get("/series")
+async def list_series(
+    request: Request,
+    include_archived: bool = Query(default=True),
+) -> dict[str, Any]:
+    records = await _runtime(request).store.list_series(include_archived=include_archived)
+    cards = await _series_cards(request, records)
+    return {"series": cards, "count": len(cards)}
+
+
+@router.post("/series/ideas")
+async def generate_series_ideas(
+    request: Request, body: ConceptIdeasRequest
+) -> dict[str, Any]:
+    runtime = _runtime(request)
+    engines: list[dict[str, Any]] = []
+    for engine_id in body.engine_ids:
+        engine = get_genre(engine_id)
+        if engine is None:
+            raise HTTPException(status_code=400, detail=f"Unknown genre engine: {engine_id}")
+        engines.append(engine)
+    concepts = await concept_strategist.run(
+        AgentContext(settings=runtime.settings, llm=runtime.llm),
+        engines=engines,
+        audience=body.audience,
+        platform=body.platform,
+        target_length_minutes=body.target_length_minutes,
+        season_length=body.season_length,
+        heat=body.heat,
+        tension=body.tension,
+        humor=body.humor,
+        notes=body.notes,
+        count=3,
+    )
+    return {
+        "concepts": [concept.model_dump() for concept in concepts],
+        "meta": {
+            "engine_ids": body.engine_ids,
+            "last_reviewed": LAST_REVIEWED,
+            "disclaimer": (
+                "Trend relevance is a curated hypothesis, not a guarantee. "
+                "Specificity and execution decide the outcome."
+            ),
+        },
+    }
+
+
+@router.post("/series", status_code=201)
+async def create_series(request: Request, body: CreateSeriesRequest) -> dict[str, Any]:
+    runtime = _runtime(request)
+    concept = body.concept
+    bible = concept_strategist.concept_to_bible(concept)
+    characters = concept_strategist.concept_to_characters(concept)
+    record = await runtime.store.create_series(bible=bible, characters=characters)
+    card = await _series_card(request, record)
+    return {"series": card}
+
+
+@router.get("/series/{series_id}")
+async def get_series(request: Request, series_id: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    runtime = _runtime(request)
+    bible = await runtime.store.get_series_bible(record["id"])
+    characters = await runtime.store.get_character_bible(record["id"])
+    card = await _series_card(request, record)
+    return {
+        "series": card,
+        "bible": bible.model_dump(),
+        "characters": characters.model_dump(),
+    }
+
+
+@router.patch("/series/{series_id}")
+async def update_series(
+    request: Request, series_id: str, body: UpdateSeriesRequest
+) -> dict[str, Any]:
+    runtime = _runtime(request)
+    record = await _require_series(request, series_id)
+    if body.status and body.status != record.get("status"):
+        updated = await runtime.store.update_series_status(record["id"], body.status)
+        if updated:
+            record = updated
+    bible = await runtime.store.get_series_bible(record["id"])
+    fields = {
+        "title": body.title,
+        "logline": body.logline,
+        "audience": body.audience,
+        "platform": body.platform,
+        "release_cadence": body.release_cadence,
+    }
+    patch = {key: value.strip() for key, value in fields.items() if value is not None}
+    if patch:
+        bible = bible.model_copy(update=patch)
+        await runtime.store.save_series_bible(record["id"], bible)
+        record = await runtime.store.get_series(record["id"]) or record
+    return {"series": await _series_card(request, record)}
+
+
+@router.get("/series/{series_id}/episodes")
+async def list_series_episodes(
+    request: Request,
+    series_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    rows = await _runtime(request).store.list_episodes(
+        limit=limit, offset=offset, series_id=record["id"]
+    )
+    return {
+        "episodes": [episode_card(row, record) for row in rows],
+        "count": len(rows),
+    }
+
+
+@router.get("/series/{series_id}/bibles")
+async def get_series_bibles(request: Request, series_id: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    runtime = _runtime(request)
+    return {
+        "series": (await runtime.store.get_series_bible(record["id"])).model_dump(),
+        "characters": (
+            await runtime.store.get_character_bible(record["id"])
+        ).model_dump(),
+    }
+
+
+@router.put("/series/{series_id}/bibles/series")
+async def put_series_bible(
+    request: Request, series_id: str, body: SeriesBible
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    saved = await _runtime(request).store.save_series_bible(record["id"], body)
+    return saved.model_dump()
+
+
+@router.put("/series/{series_id}/bibles/characters")
+async def put_character_bible(
+    request: Request, series_id: str, body: CharacterBible
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    saved = await _runtime(request).store.save_character_bible(record["id"], body)
+    return saved.model_dump()
+
+
 # ------------------------------------------------------------------- episodes
 @router.get("/episodes")
 async def list_episodes(
     request: Request,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    series_id: str | None = Query(default=None, max_length=80),
 ) -> dict[str, Any]:
-    rows = await _runtime(request).store.list_episodes(limit=limit, offset=offset)
-    return {"episodes": [episode_card(row) for row in rows], "count": len(rows)}
+    runtime = _runtime(request)
+    rows = await runtime.store.list_episodes(
+        limit=limit, offset=offset, series_id=series_id
+    )
+    records = {record["id"]: record for record in await runtime.store.list_series()}
+    return {
+        "episodes": [episode_card(row, records.get(row.get("series_id") or "")) for row in rows],
+        "count": len(rows),
+    }
 
 
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
     runtime = _runtime(request)
     manager = _manager(request)
+    series_id = body.series_id or DEFAULT_SERIES_ID
+    series_record = await _require_series(request, series_id)
+    series_id = series_record["id"]
+    series_bible = await runtime.store.get_series_bible(series_id)
     brief = EpisodeBrief(
         formula=body.formula.strip(),
         goal=body.goal.strip(),
@@ -153,15 +366,19 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
     )
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"
-    await runtime.store.create_episode(
+    row = await runtime.store.create_episode(
         episode_id=episode_id,
         title=title,
         brief=brief.model_dump(),
+        series_id=series_id,
         genre=brief.formula,
         tone=brief.tone,
     )
     initial: EpisodeState = {
         "episode_id": episode_id,
+        "series_id": series_id,
+        "episode_number": row.get("episode_number"),
+        "series_bible": series_bible.model_dump(),
         "brief": brief.model_dump(),
         "title": title,
         "status": "queued",
@@ -173,7 +390,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
                 "node": "studio",
                 "level": "human",
                 "message": (
-                    f"Brief received · {brief.formula} · "
+                    f"Brief received for {series_bible.title} · {brief.formula} · "
                     f"{brief.target_length_minutes} min target"
                 ),
             }
@@ -183,7 +400,13 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         await manager.start(episode_id, initial)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"id": episode_id, "status": "queued", "stream": f"/api/episodes/{episode_id}/stream"}
+    return {
+        "id": episode_id,
+        "series_id": series_id,
+        "episode_number": row.get("episode_number"),
+        "status": "queued",
+        "stream": f"/api/episodes/{episode_id}/stream",
+    }
 
 
 @router.get("/episodes/{episode_id}")
@@ -328,12 +551,15 @@ async def get_image(request: Request, episode_id: str, name: str) -> FileRespons
     return FileResponse(path, media_type=media_type)
 
 
-# -------------------------------------------------------------------- bibles
+# ------------------------------------------------------- legacy bible aliases
 @router.get("/bibles")
-async def get_bibles(request: Request) -> dict[str, Any]:
+async def get_bibles(
+    request: Request, series_id: str = Query(default=DEFAULT_SERIES_ID)
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
     runtime = _runtime(request)
-    series = await runtime.store.get_series_bible()
-    characters = await runtime.store.get_character_bible()
+    series = await runtime.store.get_series_bible(record["id"])
+    characters = await runtime.store.get_character_bible(record["id"])
     return {
         "series": series.model_dump(),
         "characters": characters.model_dump(),
@@ -341,24 +567,42 @@ async def get_bibles(request: Request) -> dict[str, Any]:
 
 
 @router.get("/bibles/series")
-async def get_series_bible(request: Request) -> dict[str, Any]:
-    return (await _runtime(request).store.get_series_bible()).model_dump()
+async def get_series_bible(
+    request: Request, series_id: str = Query(default=DEFAULT_SERIES_ID)
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    return (await _runtime(request).store.get_series_bible(record["id"])).model_dump()
 
 
 @router.put("/bibles/series")
-async def put_series_bible(request: Request, body: SeriesBible) -> dict[str, Any]:
-    saved = await _runtime(request).store.save_series_bible(body)
+async def put_series_bible_legacy(
+    request: Request,
+    body: SeriesBible,
+    series_id: str = Query(default=DEFAULT_SERIES_ID),
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    saved = await _runtime(request).store.save_series_bible(record["id"], body)
     return saved.model_dump()
 
 
 @router.get("/bibles/characters")
-async def get_character_bible(request: Request) -> dict[str, Any]:
-    return (await _runtime(request).store.get_character_bible()).model_dump()
+async def get_character_bible(
+    request: Request, series_id: str = Query(default=DEFAULT_SERIES_ID)
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    return (
+        await _runtime(request).store.get_character_bible(record["id"])
+    ).model_dump()
 
 
 @router.put("/bibles/characters")
-async def put_character_bible(request: Request, body: CharacterBible) -> dict[str, Any]:
-    saved = await _runtime(request).store.save_character_bible(body)
+async def put_character_bible_legacy(
+    request: Request,
+    body: CharacterBible,
+    series_id: str = Query(default=DEFAULT_SERIES_ID),
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    saved = await _runtime(request).store.save_character_bible(record["id"], body)
     return saved.model_dump()
 
 

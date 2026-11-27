@@ -1,13 +1,15 @@
 """SQLite-backed memory for the studio.
 
-Three things persist across episodes and server restarts:
+Everything is scoped to a **series**:
 
+* the **series record** (slug, status, timestamps),
 * the **series bible** (world, rules, season arc, canon ledger),
 * the **character bible** (cast, voices, secrets, relationships),
 * the **episode table + event log** (history, statuses, human approvals).
 
-Bibles are mirrored to readable JSON files on disk as well, so they can be
-inspected or version-controlled outside the app.
+Bibles are mirrored to readable JSON files on disk under ``bibles/<series>/`` as
+well, so they can be inspected or version-controlled outside the app.  The old
+singleton tables from the first version of Lullaroo are migrated in place.
 """
 
 from __future__ import annotations
@@ -21,26 +23,37 @@ import aiosqlite
 
 from core.config import ROOT, Settings
 from core.logging import get_logger
-from core.utils import now_iso
+from core.utils import now_iso, slugify
 from memory.models import CharacterBible, SeriesBible
 
 logger = get_logger("lullaroo.memory")
 
 SEED_DIR = Path(__file__).resolve().parent / "seed"
+DEFAULT_SERIES_ID = "salt-house"
+DEFAULT_SERIES_SLUG = "the-salt-house"
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS series_bible (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+CREATE TABLE IF NOT EXISTS series (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS series_bibles (
+    series_id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS character_bible (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+CREATE TABLE IF NOT EXISTS character_bibles (
+    series_id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS episodes (
     id TEXT PRIMARY KEY,
+    series_id TEXT NOT NULL DEFAULT 'salt-house',
+    episode_number INTEGER,
     title TEXT,
     status TEXT NOT NULL DEFAULT 'queued',
     stage TEXT,
@@ -76,6 +89,8 @@ CREATE INDEX IF NOT EXISTS idx_episodes_created ON episodes (created_at DESC);
 """
 
 EPISODE_FIELDS = {
+    "series_id",
+    "episode_number",
     "title",
     "status",
     "stage",
@@ -125,7 +140,8 @@ class MemoryStore:
         await self._conn.execute("PRAGMA busy_timeout=5000")
         await self._conn.executescript(SCHEMA)
         await self._conn.commit()
-        await self._seed_bibles()
+        await self._migrate_episodes()
+        await self._seed_series()
         logger.info("memory store ready at %s", self.settings.db_path)
 
     async def close(self) -> None:
@@ -139,80 +155,312 @@ class MemoryStore:
             raise RuntimeError("MemoryStore.init() has not been called")
         return self._conn
 
-    async def _seed_bibles(self) -> None:
-        async with self._lock:
-            row = await (await self.conn.execute("SELECT COUNT(*) AS n FROM series_bible")).fetchone()
-            if row and row["n"] == 0:
-                series = SeriesBible.model_validate(
-                    json.loads((SEED_DIR / "series_bible.json").read_text(encoding="utf-8"))
-                )
-                await self.conn.execute(
-                    "INSERT INTO series_bible (id, data, updated_at) VALUES (1, ?, ?)",
-                    (_json(series.model_dump()), series.updated_at),
-                )
-                await self.conn.commit()
-                _atomic_write_json(self.settings.bibles_dir / "series_bible.json", series.model_dump())
-                logger.info("seeded series bible: %s", series.title)
+    async def _episode_columns(self) -> set[str]:
+        rows = await (await self.conn.execute("PRAGMA table_info(episodes)")).fetchall()
+        return {row["name"] for row in rows}
+
+    async def _migrate_episodes(self) -> None:
+        """Add multi-series columns to databases created before this feature."""
+        columns = await self._episode_columns()
+        if "series_id" not in columns:
+            await self.conn.execute(
+                "ALTER TABLE episodes ADD COLUMN series_id TEXT NOT NULL "
+                f"DEFAULT '{DEFAULT_SERIES_ID}'"
+            )
+            logger.info("migrated episodes: added series_id")
+        if "episode_number" not in columns:
+            await self.conn.execute("ALTER TABLE episodes ADD COLUMN episode_number INTEGER")
+            logger.info("migrated episodes: added episode_number")
+
+        # Give pre-series episodes stable numbers inside their (default) series.
+        rows = await (
+            await self.conn.execute(
+                "SELECT id, series_id FROM episodes WHERE episode_number IS NULL "
+                "ORDER BY created_at ASC"
+            )
+        ).fetchall()
+        counters: dict[str, int] = {}
+        for row in rows:
+            series_id = row["series_id"] or DEFAULT_SERIES_ID
+            if series_id not in counters:
+                current = await (
+                    await self.conn.execute(
+                        "SELECT COALESCE(MAX(episode_number), 0) AS n FROM episodes "
+                        "WHERE series_id = ?",
+                        (series_id,),
+                    )
+                ).fetchone()
+                counters[series_id] = int(current["n"] or 0)
+            counters[series_id] += 1
+            await self.conn.execute(
+                "UPDATE episodes SET episode_number = ?, series_id = ? WHERE id = ?",
+                (counters[series_id], series_id, row["id"]),
+            )
+        if rows:
+            await self.conn.commit()
+            logger.info("migrated %d episode(s) into series scope", len(rows))
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_episodes_series "
+            "ON episodes (series_id, created_at DESC)"
+        )
+        await self.conn.commit()
+
+    async def _legacy_bible(self, table: str) -> dict[str, Any] | None:
+        """Read the pre-multi-series singleton bible if it still exists."""
+        try:
             row = await (
-                await self.conn.execute("SELECT COUNT(*) AS n FROM character_bible")
+                await self.conn.execute(f"SELECT data FROM {table} WHERE id = 1")
             ).fetchone()
+        except aiosqlite.OperationalError:
+            return None
+        if not row:
+            return None
+        try:
+            data = json.loads(row["data"])
+        except json.JSONDecodeError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _seed_series(self) -> None:
+        async with self._lock:
+            row = await (await self.conn.execute("SELECT COUNT(*) AS n FROM series")).fetchone()
             if row and row["n"] == 0:
-                characters = CharacterBible.model_validate(
-                    json.loads((SEED_DIR / "character_bible.json").read_text(encoding="utf-8"))
+                series_data = await self._legacy_bible("series_bible")
+                if series_data is None:
+                    series_data = json.loads(
+                        (SEED_DIR / "series_bible.json").read_text(encoding="utf-8")
+                    )
+                character_data = await self._legacy_bible("character_bible")
+                if character_data is None:
+                    character_data = json.loads(
+                        (SEED_DIR / "character_bible.json").read_text(encoding="utf-8")
+                    )
+
+                bible = SeriesBible.model_validate(series_data)
+                _apply_series_defaults(bible)
+                characters = CharacterBible.model_validate(character_data)
+                stamp = now_iso()
+                await self.conn.execute(
+                    "INSERT INTO series (id, slug, status, created_at, updated_at) "
+                    "VALUES (?, ?, 'active', ?, ?)",
+                    (DEFAULT_SERIES_ID, DEFAULT_SERIES_SLUG, stamp, stamp),
                 )
                 await self.conn.execute(
-                    "INSERT INTO character_bible (id, data, updated_at) VALUES (1, ?, ?)",
-                    (_json(characters.model_dump()), characters.updated_at),
+                    "INSERT INTO series_bibles (series_id, data, updated_at) VALUES (?, ?, ?)",
+                    (DEFAULT_SERIES_ID, _json(bible.model_dump()), bible.updated_at),
+                )
+                await self.conn.execute(
+                    "INSERT INTO character_bibles (series_id, data, updated_at) VALUES (?, ?, ?)",
+                    (
+                        DEFAULT_SERIES_ID,
+                        _json(characters.model_dump()),
+                        characters.updated_at,
+                    ),
                 )
                 await self.conn.commit()
-                _atomic_write_json(
-                    self.settings.bibles_dir / "character_bible.json",
-                    characters.model_dump(),
-                )
-                logger.info("seeded character bible: %d characters", len(characters.characters))
+                self._write_bibles(DEFAULT_SERIES_ID, bible, characters)
+                logger.info("seeded series: %s", bible.title)
+
+    # --------------------------------------------------------------- series
+    async def list_series(self, include_archived: bool = True) -> list[dict[str, Any]]:
+        clause = "" if include_archived else "WHERE s.status != 'archived'"
+        rows = await (
+            await self.conn.execute(
+                "SELECT s.*, b.data AS bible FROM series s "
+                f"LEFT JOIN series_bibles b ON b.series_id = s.id {clause} "
+                "ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'developing' THEN 1 "
+                "ELSE 2 END, s.updated_at DESC"
+            )
+        ).fetchall()
+        return [self._decode_series(row) for row in rows]
+
+    async def get_series(self, series_id: str) -> dict[str, Any] | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT s.*, b.data AS bible FROM series s "
+                "LEFT JOIN series_bibles b ON b.series_id = s.id WHERE s.id = ?",
+                (series_id,),
+            )
+        ).fetchone()
+        return self._decode_series(row) if row else None
+
+    async def find_series_by_slug(self, slug: str) -> dict[str, Any] | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT id FROM series WHERE slug = ?", (slug,)
+            )
+        ).fetchone()
+        return await self.get_series(row["id"]) if row else None
+
+    async def create_series(
+        self,
+        *,
+        bible: SeriesBible,
+        characters: CharacterBible,
+        status: str = "active",
+    ) -> dict[str, Any]:
+        base = slugify(bible.title, fallback="series")
+        async with self._lock:
+            slug = base
+            series_id = base
+            suffix = 2
+            while await self._series_exists(series_id, slug):
+                slug = f"{base}-{suffix}"
+                series_id = slug
+                suffix += 1
+            stamp = now_iso()
+            bible.updated_at = bible.updated_at or stamp
+            characters.updated_at = characters.updated_at or stamp
+            await self.conn.execute(
+                "INSERT INTO series (id, slug, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (series_id, slug, status, stamp, stamp),
+            )
+            await self.conn.execute(
+                "INSERT INTO series_bibles (series_id, data, updated_at) VALUES (?, ?, ?)",
+                (series_id, _json(bible.model_dump()), bible.updated_at),
+            )
+            await self.conn.execute(
+                "INSERT INTO character_bibles (series_id, data, updated_at) VALUES (?, ?, ?)",
+                (series_id, _json(characters.model_dump()), characters.updated_at),
+            )
+            await self.conn.commit()
+        self._write_bibles(series_id, bible, characters)
+        logger.info("created series id=%s title=%s", series_id, bible.title)
+        record = await self.get_series(series_id)
+        assert record is not None
+        return record
+
+    async def _series_exists(self, series_id: str, slug: str) -> bool:
+        row = await (
+            await self.conn.execute(
+                "SELECT 1 FROM series WHERE id = ? OR slug = ? LIMIT 1",
+                (series_id, slug),
+            )
+        ).fetchone()
+        return bool(row)
+
+    async def update_series_status(
+        self, series_id: str, status: str
+    ) -> dict[str, Any] | None:
+        if status not in {"developing", "active", "archived"}:
+            raise ValueError(f"Unknown series status: {status}")
+        stamp = now_iso()
+        async with self._lock:
+            await self.conn.execute(
+                "UPDATE series SET status = ?, updated_at = ? WHERE id = ?",
+                (status, stamp, series_id),
+            )
+            await self.conn.commit()
+        return await self.get_series(series_id)
+
+    async def series_counts(self, series_id: str) -> dict[str, int]:
+        rows = await (
+            await self.conn.execute(
+                "SELECT status, COUNT(*) AS n FROM episodes WHERE series_id = ? GROUP BY status",
+                (series_id,),
+            )
+        ).fetchall()
+        counts = {row["status"]: int(row["n"]) for row in rows}
+        counts["total"] = sum(counts.values())
+        return counts
+
+    async def latest_episode(self, series_id: str) -> dict[str, Any] | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT * FROM episodes WHERE series_id = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (series_id,),
+            )
+        ).fetchone()
+        return self._decode_episode(row) if row else None
+
+    @staticmethod
+    def _decode_series(row: aiosqlite.Row) -> dict[str, Any]:
+        data = dict(row)
+        raw = data.pop("bible", None)
+        bible: dict[str, Any] | None = None
+        if raw:
+            try:
+                bible = json.loads(raw)
+            except json.JSONDecodeError:
+                bible = None
+        data["bible"] = bible
+        return data
 
     # ---------------------------------------------------------------- bibles
-    async def get_series_bible(self) -> SeriesBible:
+    async def get_series_bible(self, series_id: str = DEFAULT_SERIES_ID) -> SeriesBible:
         row = await (
-            await self.conn.execute("SELECT data FROM series_bible WHERE id = 1")
+            await self.conn.execute(
+                "SELECT data FROM series_bibles WHERE series_id = ?", (series_id,)
+            )
         ).fetchone()
         if not row:
             return SeriesBible()
         return SeriesBible.model_validate(json.loads(row["data"]))
 
-    async def save_series_bible(self, bible: SeriesBible) -> SeriesBible:
+    async def save_series_bible(
+        self, series_id: str, bible: SeriesBible
+    ) -> SeriesBible:
         bible.updated_at = now_iso()
         async with self._lock:
             await self.conn.execute(
-                "INSERT INTO series_bible (id, data, updated_at) VALUES (1, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-                (_json(bible.model_dump()), bible.updated_at),
+                "INSERT INTO series_bibles (series_id, data, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(series_id) DO UPDATE SET data = excluded.data, "
+                "updated_at = excluded.updated_at",
+                (series_id, _json(bible.model_dump()), bible.updated_at),
+            )
+            await self.conn.execute(
+                "UPDATE series SET updated_at = ? WHERE id = ?",
+                (bible.updated_at, series_id),
             )
             await self.conn.commit()
-        _atomic_write_json(self.settings.bibles_dir / "series_bible.json", bible.model_dump())
+        _atomic_write_json(
+            self.settings.bibles_dir / series_id / "series_bible.json",
+            bible.model_dump(),
+        )
         return bible
 
-    async def get_character_bible(self) -> CharacterBible:
+    async def get_character_bible(
+        self, series_id: str = DEFAULT_SERIES_ID
+    ) -> CharacterBible:
         row = await (
-            await self.conn.execute("SELECT data FROM character_bible WHERE id = 1")
+            await self.conn.execute(
+                "SELECT data FROM character_bibles WHERE series_id = ?", (series_id,)
+            )
         ).fetchone()
         if not row:
             return CharacterBible()
         return CharacterBible.model_validate(json.loads(row["data"]))
 
-    async def save_character_bible(self, bible: CharacterBible) -> CharacterBible:
+    async def save_character_bible(
+        self, series_id: str, bible: CharacterBible
+    ) -> CharacterBible:
         bible.updated_at = now_iso()
         async with self._lock:
             await self.conn.execute(
-                "INSERT INTO character_bible (id, data, updated_at) VALUES (1, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-                (_json(bible.model_dump()), bible.updated_at),
+                "INSERT INTO character_bibles (series_id, data, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(series_id) DO UPDATE SET data = excluded.data, "
+                "updated_at = excluded.updated_at",
+                (series_id, _json(bible.model_dump()), bible.updated_at),
+            )
+            await self.conn.execute(
+                "UPDATE series SET updated_at = ? WHERE id = ?",
+                (bible.updated_at, series_id),
             )
             await self.conn.commit()
         _atomic_write_json(
-            self.settings.bibles_dir / "character_bible.json", bible.model_dump()
+            self.settings.bibles_dir / series_id / "character_bible.json",
+            bible.model_dump(),
         )
         return bible
+
+    def _write_bibles(
+        self, series_id: str, bible: SeriesBible, characters: CharacterBible
+    ) -> None:
+        base = self.settings.bibles_dir / series_id
+        _atomic_write_json(base / "series_bible.json", bible.model_dump())
+        _atomic_write_json(base / "character_bible.json", characters.model_dump())
 
     # -------------------------------------------------------------- episodes
     async def create_episode(
@@ -221,15 +469,41 @@ class MemoryStore:
         episode_id: str,
         title: str,
         brief: dict[str, Any],
+        series_id: str = DEFAULT_SERIES_ID,
+        episode_number: int | None = None,
         genre: str = "",
         tone: str = "",
     ) -> dict[str, Any]:
         stamp = now_iso()
         async with self._lock:
+            if episode_number is None:
+                row = await (
+                    await self.conn.execute(
+                        "SELECT COALESCE(MAX(episode_number), 0) AS n FROM episodes "
+                        "WHERE series_id = ?",
+                        (series_id,),
+                    )
+                ).fetchone()
+                episode_number = int(row["n"] or 0) + 1
             await self.conn.execute(
-                "INSERT INTO episodes (id, title, status, stage, brief, genre, tone, created_at, updated_at) "
-                "VALUES (?, ?, 'queued', 'waiting for the room', ?, ?, ?, ?, ?)",
-                (episode_id, title, _json(brief), genre, tone, stamp, stamp),
+                "INSERT INTO episodes "
+                "(id, series_id, episode_number, title, status, stage, brief, genre, tone, "
+                "created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'queued', 'waiting for the room', ?, ?, ?, ?, ?)",
+                (
+                    episode_id,
+                    series_id,
+                    episode_number,
+                    title,
+                    _json(brief),
+                    genre,
+                    tone,
+                    stamp,
+                    stamp,
+                ),
+            )
+            await self.conn.execute(
+                "UPDATE series SET updated_at = ? WHERE id = ?", (stamp, series_id)
             )
             await self.conn.commit()
         episode = await self.get_episode(episode_id)
@@ -260,23 +534,51 @@ class MemoryStore:
         ).fetchone()
         return self._decode_episode(row) if row else None
 
-    async def list_episodes(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-        rows = await (
-            await self.conn.execute(
-                "SELECT * FROM episodes ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                (limit, offset),
-            )
-        ).fetchall()
+    async def list_episodes(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        series_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if series_id:
+            rows = await (
+                await self.conn.execute(
+                    "SELECT * FROM episodes WHERE series_id = ? "
+                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (series_id, limit, offset),
+                )
+            ).fetchall()
+        else:
+            rows = await (
+                await self.conn.execute(
+                    "SELECT * FROM episodes ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
+                )
+            ).fetchall()
         return [self._decode_episode(row) for row in rows]
 
-    async def recent_history(self, limit: int = 4) -> list[dict[str, Any]]:
-        rows = await (
-            await self.conn.execute(
-                "SELECT id, title, logline, cliffhanger, summary, genre, tone, duration_seconds, created_at "
-                "FROM episodes WHERE status = 'completed' ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            )
-        ).fetchall()
+    async def recent_history(
+        self, limit: int = 4, series_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        if series_id:
+            rows = await (
+                await self.conn.execute(
+                    "SELECT id, title, logline, cliffhanger, summary, genre, tone, "
+                    "duration_seconds, created_at FROM episodes "
+                    "WHERE status = 'completed' AND series_id = ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (series_id, limit),
+                )
+            ).fetchall()
+        else:
+            rows = await (
+                await self.conn.execute(
+                    "SELECT id, title, logline, cliffhanger, summary, genre, tone, "
+                    "duration_seconds, created_at FROM episodes "
+                    "WHERE status = 'completed' ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                )
+            ).fetchall()
         return [dict(row) for row in rows]
 
     async def mark_stale_runs_interrupted(self) -> int:
@@ -299,6 +601,7 @@ class MemoryStore:
                     data[field] = json.loads(raw)
                 except json.JSONDecodeError:
                     data[field] = None
+        data["series_id"] = data.get("series_id") or DEFAULT_SERIES_ID
         return data
 
     # ---------------------------------------------------------------- events
@@ -340,8 +643,43 @@ class MemoryStore:
         return [dict(row) for row in rows]
 
 
+def _apply_series_defaults(bible: SeriesBible) -> None:
+    """Fill the new multi-series metadata on a legacy/seeded bible."""
+    if not bible.engine_id or bible.engine_id == "custom":
+        bible.engine_id = "gothic-haunting"
+    if not bible.season_question:
+        bible.season_question = "Who is the island protecting — and what will it cost to know?"
+    if not bible.episode_loop:
+        bible.episode_loop = (
+            "One salvage milestone forces one relational breach; every answer opens a "
+            "deeper question."
+        )
+    if not bible.tropes:
+        bible.tropes = ["enemies-to-lovers", "forced proximity", "small-town secret"]
+    if not bible.visual_signature:
+        bible.visual_signature = (
+            "Salt-bleached gothic: cold teal fog, amber lantern light, wet stone, "
+            "cinematic 35mm, faces half-lost to weather."
+        )
+    if not bible.voice_signature:
+        bible.voice_signature = (
+            "Close-mic intimacy, rain and water always under the mix, silence used as a "
+            "threat rather than a pause."
+        )
+    if not bible.content_notes:
+        bible.content_notes = "PG-13 · grief, drowning, family violence, adult romance."
+    if not bible.format:
+        bible.format = "Daily audio drama · 15 min"
+
+
 def seed_path(name: str) -> Path:
     return SEED_DIR / name
 
 
-__all__ = ["MemoryStore", "ROOT", "seed_path"]
+__all__ = [
+    "DEFAULT_SERIES_ID",
+    "DEFAULT_SERIES_SLUG",
+    "MemoryStore",
+    "ROOT",
+    "seed_path",
+]

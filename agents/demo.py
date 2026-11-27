@@ -113,6 +113,197 @@ DIRECTIONS = [
     "(moving closer despite herself)",
 ]
 
+# Demo mode should still feel like the series it is producing, not like an
+# unrelated sample episode. Each pack gives the deterministic writer its own
+# locations, sounds and discovery engine.
+WORLD_PACKS: dict[str, dict[str, object]] = {
+    "gothic": {
+        "titles": TITLE_POOL,
+        "locations": LOCATIONS,
+        "sfx": SFX,
+        "object": "a locked brass box",
+        "object_action": "pulls a locked brass box from the water in front of a crowd",
+        "anchor": "the causeway",
+        "blocker": "The causeway floods",
+        "discovery_title": "What the water kept",
+        "discovery": "A second discovery contradicts the official story",
+    },
+    "digital": {
+        "titles": ["The Dead Group Chat", "Read Receipts", "What the Feed Kept", "Off the Record", "Seen 2:13 AM", "The Last Story"],
+        "locations": [
+            "INT. THE CREATOR HOUSE — NIGHT",
+            "INT. THE MAIN BEDROOM — 2:13 AM",
+            "EXT. THE PARKING GARAGE — NIGHT",
+            "INT. THE EDIT SUITE — PRE-DAWN",
+            "EXT. THE ROOFTOP — DUSK",
+            "INT. THE CREATOR HOUSE — NIGHT",
+        ],
+        "sfx": [
+            "A phone vibrates against glass. Then again. Then stops.",
+            "A ring light hums over a room full of empty cups.",
+            "A voice note starts, stops, and starts again.",
+            "Notifications stack up in a dark room. No one reaches for the phone.",
+            "A door closes downstairs. The live stream is still running.",
+            "The group chat goes quiet at the worst possible moment.",
+        ],
+        "object": "a dead phone",
+        "object_action": "lifts a dead phone out of a planter in front of a crowd",
+        "anchor": "the creator house",
+        "blocker": "The security shutters drop",
+        "discovery_title": "What the feed kept",
+        "discovery": "A deleted post contradicts the story everyone agreed to tell",
+    },
+    "academy": {
+        "titles": ["The Honour Roll", "A Small Unforgivable Thing", "The Quiet Room", "The Last Seminar", "Terms of Admission", "What the Library Kept"],
+        "locations": [
+            "INT. THE LIBRARY — NIGHT",
+            "INT. THE DORMITORY — PRE-DAWN",
+            "EXT. THE QUAD — DUSK",
+            "INT. THE SEMINAR ROOM — NIGHT",
+            "INT. THE ARCHIVE — NIGHT",
+            "EXT. THE BELL TOWER — NIGHT",
+        ],
+        "sfx": [
+            "A clock strikes in an empty hall. Someone stops walking.",
+            "A pen scratches across paper in a room that should be empty.",
+            "Rain crowds the library windows. A chair scrapes back.",
+            "A key turns in a door that is supposed to be locked.",
+            "Footsteps follow the same rhythm on the floor above.",
+            "The bell tower rings once, hours early.",
+        ],
+        "object": "a sealed examination envelope",
+        "object_action": "finds a sealed examination envelope where it should not be",
+        "anchor": "the archive",
+        "blocker": "The campus locks down",
+        "discovery_title": "What the archive kept",
+        "discovery": "A name in the archive contradicts the official story",
+    },
+    "crime": {
+        "titles": ["Low Water", "The Second Key", "A Clean Exit", "The Last Job", "What the City Kept", "No Safe House"],
+        "locations": [
+            "EXT. THE WAREHOUSE — NIGHT",
+            "INT. THE SAFE HOUSE — PRE-DAWN",
+            "EXT. THE ROOFTOP — NIGHT",
+            "INT. THE PRECINCT — NIGHT",
+            "INT. THE PARKING GARAGE — NIGHT",
+            "EXT. THE RIVER PATH — DUSK",
+        ],
+        "sfx": [
+            "A radio hisses. Someone counts down from ten.",
+            "Rain hammers a metal roof. A car door opens below.",
+            "A phone buzzes on a table. No one looks at it.",
+            "Footsteps split into two directions and one stops.",
+            "A siren passes and does not fade.",
+            "Something heavy is dragged across concrete.",
+        ],
+        "object": "a burner phone",
+        "object_action": "finds a burner phone in a bag that should hold only money",
+        "anchor": "the warehouse",
+        "blocker": "The exit route burns",
+        "discovery_title": "What the job kept",
+        "discovery": "A second set of records contradicts the official story",
+    },
+    "speculative": {
+        "titles": ["After the Signal", "The Quiet Zone", "What We Owe the Dark", "The Last Broadcast", "Terms of Survival", "The House That Kept Us"],
+        "locations": [
+            "INT. THE COMPOUND — NIGHT",
+            "EXT. THE PERIMETER — PRE-DAWN",
+            "INT. THE CONTROL ROOM — NIGHT",
+            "EXT. THE DEAD FIELD — DUSK",
+            "INT. THE SUPPLY BAY — NIGHT",
+            "EXT. THE WALL — NIGHT",
+        ],
+        "sfx": [
+            "The generator stutters. Every light holds its breath.",
+            "A siren loops in the distance, too regular to be real.",
+            "A radio picks up a voice that should not be on this frequency.",
+            "Wind pushes grit against the shutters. Someone stops breathing.",
+            "A timer clicks down in a room no one is supposed to enter.",
+            "The wall hums. No one remembers it ever being silent.",
+        ],
+        "object": "a recorder that is still running",
+        "object_action": "finds a recorder still running in a locked supply bay",
+        "anchor": "the perimeter",
+        "blocker": "The perimeter seals",
+        "discovery_title": "What the signal kept",
+        "discovery": "A recording contradicts everything the compound has been told",
+    },
+    "court": {
+        "titles": ["The Shape of a Secret", "A Crown of Small Mercies", "The Last Good Night", "What the Court Kept", "Terms of the Bond", "The Winter Oath"],
+        "locations": [
+            "INT. THE THRONE ROOM — NIGHT",
+            "INT. THE GARDEN — PRE-DAWN",
+            "EXT. THE COURTYARD — DUSK",
+            "INT. THE SOLAR — NIGHT",
+            "INT. THE ARCHIVE — NIGHT",
+            "EXT. THE CLIFF — NIGHT",
+        ],
+        "sfx": [
+            "Silk drags across marble. The court goes still.",
+            "A bell rings somewhere under the floor.",
+            "Rain falls on glass. A door is barred from the outside.",
+            "A blade is set down very carefully.",
+            "The candles gutter. No one moves to relight them.",
+            "A horn sounds once beyond the wall.",
+        ],
+        "object": "a sealed writ",
+        "object_action": "finds a sealed writ hidden inside a ceremonial gift",
+        "anchor": "the court",
+        "blocker": "The court is sealed for the night",
+        "discovery_title": "What the court kept",
+        "discovery": "A public record contradicts the court's version of the night",
+    },
+    "cozy": {
+        "titles": ["A Small Unforgivable Thing", "The House That Kept Us", "What the Woods Kept", "The Last Tea", "Terms of the Town", "The Quiet Season"],
+        "locations": [
+            "INT. THE TEA SHOP — NIGHT",
+            "INT. THE COTTAGE — PRE-DAWN",
+            "EXT. THE WOODS — DUSK",
+            "INT. THE TOWN HALL — NIGHT",
+            "EXT. THE LANE — NIGHT",
+            "INT. THE TEA SHOP — NIGHT",
+        ],
+        "sfx": [
+            "A kettle boils. Something taps at the window.",
+            "Rain drips from the eaves. The lamp flickers once.",
+            "A bicycle bell sounds far too late at night.",
+            "The floorboards settle. A cup moves on its own.",
+            "A dog barks once, then refuses to make another sound.",
+            "Wind moves through the woods like a held breath.",
+        ],
+        "object": "a key with no lock",
+        "object_action": "finds a key with no lock in the back of a tea tin",
+        "anchor": "the woods",
+        "blocker": "The lane floods",
+        "discovery_title": "What the woods kept",
+        "discovery": "A town record contradicts the story everyone grew up with",
+    },
+}
+
+_DIGITAL_ENGINES = {"influencer-mystery", "celebrity-romance"}
+_ACADEMY_ENGINES = {"dark-academia", "campus-rivals", "murder-friend-group"}
+_CRIME_ENGINES = {"crime-emotional", "heist-found-family", "revenge-social-commentary", "romance-thriller"}
+_SPECULATIVE_ENGINES = {"dystopian-found-family", "reality-death-game", "time-loop-romance"}
+_COURT_ENGINES = {"romantasy-court", "supernatural-romance"}
+_COZY_ENGINES = {"cozy-supernatural", "romance-mystery", "fake-dating"}
+
+
+def _world_pack(series: SeriesBible) -> dict[str, object]:
+    engine = series.engine_id or ""
+    if engine in _DIGITAL_ENGINES:
+        return WORLD_PACKS["digital"]
+    if engine in _ACADEMY_ENGINES:
+        return WORLD_PACKS["academy"]
+    if engine in _CRIME_ENGINES:
+        return WORLD_PACKS["crime"]
+    if engine in _SPECULATIVE_ENGINES:
+        return WORLD_PACKS["speculative"]
+    if engine in _COURT_ENGINES:
+        return WORLD_PACKS["court"]
+    if engine in _COZY_ENGINES:
+        return WORLD_PACKS["cozy"]
+    return WORLD_PACKS["gothic"]
+
 
 def _hash_index(text: str, size: int) -> int:
     return int(hashlib.sha1(text.encode("utf-8")).hexdigest()[:6], 16) % size
@@ -219,7 +410,9 @@ def demo_outlines(
     count: int,
 ) -> OutlineCandidates:
     lead_a, lead_b = _leads(characters)
-    titles = TITLE_POOL[(iteration * count) % len(TITLE_POOL) :] + TITLE_POOL
+    world = _world_pack(series)
+    title_pool = list(world["titles"])
+    titles = title_pool[(iteration * count) % len(title_pool) :] + title_pool
     thread_note = (
         f" The open thread '{brief.open_threads[0]}' bends back into the story."
         if brief.open_threads
@@ -231,7 +424,7 @@ def demo_outlines(
         variant = candidate_index % 2
         if variant == 0:
             cold_open = (
-                f"{lead_a.name} pulls a locked brass box from the water in front of a crowd. "
+                f"{lead_a.name} {world['object_action']}. "
                 f"{lead_b.name} arrives too late to stop the crowd from seeing it."
             )
             approach = "A linear pressure cooker: every scene tightens the trap."
@@ -243,9 +436,9 @@ def demo_outlines(
             approach = "A duel of half-truths: begin with the lie, end with its cost."
 
         cliffhanger = (
-            f"{lead_b.name} hands {lead_a.name} proof that someone else was on the causeway "
-            f"the night everything went wrong — and that {lead_a.name} has been protecting the "
-            "wrong person ever since."
+            f"{lead_b.name} hands {lead_a.name} proof that someone else was at "
+            f"{world['anchor']} the night everything went wrong — and that {lead_a.name} "
+            "has been protecting the wrong person ever since."
         )
         if brief.open_threads:
             cliffhanger = f"{cliffhanger} The thread '{brief.open_threads[0]}' finally snaps."
@@ -262,7 +455,7 @@ def demo_outlines(
                 index=2,
                 title="Forced proximity",
                 summary=(
-                    f"The causeway floods. {lead_a.name} and {lead_b.name} are trapped together "
+                    f"{world['blocker']}. {lead_a.name} and {lead_b.name} are trapped together "
                     "with a problem neither can solve alone. Ninety seconds of honesty becomes "
                     "an hour they will both deny."
                 ),
@@ -281,11 +474,11 @@ def demo_outlines(
             ),
             OutlineBeat(
                 index=4,
-                title="What the water kept",
+                title=str(world["discovery_title"]),
                 summary=(
-                    f"A second discovery contradicts the official story and gives the person "
-                    f"who wants {lead_b.name} silent a reason to move. {lead_a.name} notices "
-                    "the first crack in the other's composure." + thread_note
+                    f"{world['discovery']} and gives the person who wants {lead_b.name} "
+                    f"silent a reason to move. {lead_a.name} notices the first crack in the "
+                    "other's composure." + thread_note
                 ),
                 purpose="reveal — convert information into leverage",
                 approx_minutes=max(2.0, brief.target_length_minutes * 0.2),
@@ -311,7 +504,7 @@ def demo_outlines(
                 ),
                 hook=(
                     f"Within thirty seconds, {lead_a.name} has broken into {lead_b.name}'s "
-                    "house — or been let in, which is worse."
+                    f"space at {world['anchor']} — or been let in, which is worse."
                 ),
                 cold_open=cold_open,
                 beats=beats,
@@ -365,6 +558,9 @@ def demo_script(
     feedback: str = "",
 ) -> str:
     lead_a, lead_b = _leads(characters)
+    world = _world_pack(series)
+    locations = list(world["locations"])
+    sfx = list(world["sfx"])
     names = {"A": lead_a.name.upper(), "B": lead_b.name.upper()}
     beats = outline.beats[: max(4, min(5, len(outline.beats)))]
     lines: list[str] = [f"# {outline.title}", ""]
@@ -372,8 +568,8 @@ def demo_script(
         scene_number = index + 1
         if index == 0:
             lines.append("## COLD OPEN")
-        lines.append(f"[SCENE {scene_number} — {LOCATIONS[index % len(LOCATIONS)]}]")
-        lines.append(f"(SFX: {SFX[index % len(SFX)]})")
+        lines.append(f"[SCENE {scene_number} — {locations[index % len(locations)]}]")
+        lines.append(f"(SFX: {sfx[index % len(sfx)]})")
         lines.append(f"NARRATOR: {beat.summary}")
         pool = DIALOGUE_POOL[index % len(DIALOGUE_POOL)]
         for turn, (speaker, text) in enumerate(pool):
@@ -383,8 +579,8 @@ def demo_script(
         lines.append("")
     lines.append("## THE TURN")
     final_scene = len(beats) + 1
-    lines.append(f"[SCENE {final_scene} — {LOCATIONS[final_scene % len(LOCATIONS)]}]")
-    lines.append(f"(SFX: {SFX[final_scene % len(SFX)]})")
+    lines.append(f"[SCENE {final_scene} — {locations[final_scene % len(locations)]}]")
+    lines.append(f"(SFX: {sfx[final_scene % len(sfx)]})")
     lines.append(f"NARRATOR: {outline.cliffhanger}")
     lines.append(f"{names['A']}: Tell me you didn't.")
     lines.append(f"{names['B']}: ...I can't.")
@@ -392,7 +588,9 @@ def demo_script(
     script = "\n".join(lines)
     if feedback:
         script = script.replace(
-            f"(SFX: {SFX[0]})", f"(SFX: {SFX[0]} The room remembers what was said last time.)", 1
+            f"(SFX: {sfx[0]})",
+            f"(SFX: {sfx[0]} The room remembers what was said last time.)",
+            1,
         )
     return script
 
@@ -521,8 +719,9 @@ def demo_scene_plan(
                 id=index + 1,
                 title=beat.title,
                 prompt=(
-                    f"{beat.summary} Featuring {subject}. Mood: {series.tone or 'cinematic, moody'}. "
-                    "Wide 16:9 cinematic still, practical light, fog, no text, no watermark."
+                    f"{beat.summary} Featuring {subject}. "
+                    f"Look: {series.visual_signature or series.tone or 'cinematic, moody'}. "
+                    "Wide 16:9 cinematic still, practical light, no text, no watermark."
                 ),
                 motion=motions[index % len(motions)],
                 source_beat=beat.title,

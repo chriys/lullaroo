@@ -124,7 +124,10 @@ export function Hero({ episode }: { episode: EpisodeCard | null }) {
           <div className="flex flex-wrap items-center gap-3">
             <Badge tone={statusTone(episode.status)}>{statusLabel(episode.status)}</Badge>
             <span className="font-mono text-[0.56rem] uppercase tracking-[0.18em] text-faint">
-              {episode.id}
+              {episode.series_title || episode.id}
+              {episode.episode_number
+                ? ` · EP ${String(episode.episode_number).padStart(2, "0")}`
+                : ""}
               {episode.genre ? ` · ${episode.genre}` : ""}
               {episode.tone ? ` · ${episode.tone}` : ""}
             </span>

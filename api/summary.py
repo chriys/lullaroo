@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from api.genres import get_genre
 from core.logging import get_logger
 from graph.runtime import Runtime
 
@@ -61,12 +62,19 @@ def _fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha1(encoded).hexdigest()[:16]
 
 
-def episode_card(row: dict[str, Any]) -> dict[str, Any]:
+def episode_card(
+    row: dict[str, Any], series: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Lightweight row for the library grid."""
     episode_id = row["id"]
     thumbnail = row.get("thumbnail_path") or ""
+    bible = (series or {}).get("bible") or {}
     return {
         "id": episode_id,
+        "series_id": row.get("series_id"),
+        "series_slug": (series or {}).get("slug"),
+        "series_title": bible.get("title") or "",
+        "episode_number": row.get("episode_number"),
         "title": row.get("outline_title") or row.get("title") or "Untitled episode",
         "status": row.get("status"),
         "stage": row.get("stage"),
@@ -83,6 +91,62 @@ def episode_card(row: dict[str, Any]) -> dict[str, Any]:
         "audio_url": artifact_url(episode_id, "audio") if row.get("audio_path") else None,
         "video_url": artifact_url(episode_id, "video") if row.get("video_path") else None,
         "brief": row.get("brief") or {},
+    }
+
+
+def series_card(
+    record: dict[str, Any],
+    *,
+    counts: dict[str, int] | None = None,
+    cast_count: int = 0,
+    cover_url: str | None = None,
+) -> dict[str, Any]:
+    """Public series shape used by the shelf and the production room."""
+    bible = record.get("bible") or {}
+    engine = get_genre(str(bible.get("engine_id") or ""))
+    counts = counts or {}
+    return {
+        "id": record.get("id"),
+        "slug": record.get("slug"),
+        "status": record.get("status") or "active",
+        "title": bible.get("title") or "Untitled series",
+        "logline": bible.get("logline") or "",
+        "premise": bible.get("premise") or "",
+        "genre": bible.get("genre") or "",
+        "tone": bible.get("tone") or "",
+        "rating": bible.get("rating") or "PG-13",
+        "engine_id": bible.get("engine_id") or "custom",
+        "engine_name": (engine or {}).get("name") or "Custom engine",
+        "audience": bible.get("audience") or "Gen Z · 18–24",
+        "platform": bible.get("platform") or "Serialized audio drama",
+        "format": bible.get("format") or "Daily audio drama",
+        "season_question": bible.get("season_question") or "",
+        "episode_loop": bible.get("episode_loop") or "",
+        "cliffhanger_style": (engine or {}).get("cliffhanger_style") or "",
+        "tropes": bible.get("tropes") or [],
+        "visual_signature": bible.get("visual_signature") or "",
+        "voice_signature": bible.get("voice_signature") or "",
+        "content_notes": bible.get("content_notes") or "",
+        "target_length_minutes": bible.get("target_length_minutes") or 15,
+        "season_length": bible.get("season_length") or 8,
+        "release_cadence": bible.get("release_cadence") or "daily",
+        "heat": bible.get("heat", 3),
+        "tension": bible.get("tension", 4),
+        "humor": bible.get("humor", 1),
+        "season_arc": bible.get("season_arc") or [],
+        "world_rules": bible.get("world_rules") or [],
+        "motifs": bible.get("motifs") or [],
+        "continuity_ledger": bible.get("continuity_ledger") or [],
+        "episode_count": int(counts.get("total", 0)),
+        "completed_count": int(counts.get("completed", 0)),
+        "active_count": sum(
+            int(counts.get(key, 0))
+            for key in ("queued", "running", "awaiting_review", "interrupted")
+        ),
+        "cast_count": cast_count,
+        "cover_url": cover_url,
+        "created_at": record.get("created_at"),
+        "updated_at": record.get("updated_at"),
     }
 
 
@@ -242,10 +306,17 @@ async def build_summary(
     if not score and scores:
         score = max((float(item.get("overall") or 0) for item in scores), default=None)
 
-    series_title = (values.get("series_bible") or {}).get("title") if isinstance(values.get("series_bible"), dict) else ""
+    series_id = row.get("series_id") or "salt-house"
+    series_record = await runtime.store.get_series(series_id)
+    series_bible = (values.get("series_bible") or {}) if isinstance(
+        values.get("series_bible"), dict
+    ) else {}
+    series_title = series_bible.get("title") or ((series_record or {}).get("bible") or {}).get(
+        "title"
+    ) or ""
     if not series_title:
         try:
-            series_title = (await runtime.store.get_series_bible()).title
+            series_title = (await runtime.store.get_series_bible(series_id)).title
         except Exception:  # noqa: BLE001 - the UI can live without it
             series_title = ""
 
@@ -253,8 +324,10 @@ async def build_summary(
 
     payload: dict[str, Any] = {
         "id": episode_id,
-        "title": title,
+        "series_id": series_id,
+        "series_slug": (series_record or {}).get("slug"),
         "series_title": series_title or "",
+        "episode_number": row.get("episode_number"),
         "status": status,
         "stage": values.get("stage") or row.get("stage") or "waiting",
         "gate": gate,

@@ -1,12 +1,17 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { BiblesView } from "@/components/bibles/BiblesView";
+import { api } from "@/lib/api";
 
-export const metadata: Metadata = {
-  title: "Bibles",
-  description: "The series bible, the character bible and the canon ledger.",
-};
+export const dynamic = "force-dynamic";
 
-export default function BiblesPage() {
-  return <BiblesView />;
+export default async function BiblesRedirectPage() {
+  let firstSeriesId: string | null = null;
+  try {
+    const { series } = await api.listSeries();
+    firstSeriesId = series[0]?.id ?? null;
+  } catch {
+    // fall through to the series shelf
+  }
+  if (firstSeriesId) redirect(`/series/${firstSeriesId}/bibles`);
+  redirect("/series");
 }

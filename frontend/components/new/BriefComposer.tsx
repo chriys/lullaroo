@@ -3,22 +3,31 @@
 import {
   ArrowRight,
   Check,
+  Layers3,
   Loader2,
   PenLine,
   Plus,
   Sparkles,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, pluralize } from "@/lib/format";
-import type { Formula, StudioConfig } from "@/lib/types";
+import type { Formula, SeriesCard, StudioConfig } from "@/lib/types";
 
-export function BriefComposer() {
+export function BriefComposer({
+  seriesOptions,
+  initialSeriesId,
+}: {
+  seriesOptions: SeriesCard[];
+  initialSeriesId?: string;
+}) {
   const router = useRouter();
   const { toast } = useToast();
 
@@ -26,6 +35,7 @@ export function BriefComposer() {
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [seriesId, setSeriesId] = useState(initialSeriesId ?? "");
   const [formulaId, setFormulaId] = useState<string>("");
   const [customMode, setCustomMode] = useState(false);
   const [customFormula, setCustomFormula] = useState("");
@@ -39,20 +49,60 @@ export function BriefComposer() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  function applySeries(series: SeriesCard, next: StudioConfig) {
+    setSeriesId(series.id);
+    setCustomMode(true);
+    setFormulaId("");
+    setCustomFormula(series.genre || series.engine_name);
+    const nextBeat =
+      series.season_arc[
+        Math.min(series.episode_count, Math.max(0, series.season_arc.length - 1))
+      ] ?? "";
+    const nextNumber = series.episode_count + 1;
+    setGoal(
+      [
+        nextBeat
+          ? `Episode ${nextNumber} — ${nextBeat}`
+          : `Episode ${nextNumber} — make the next turn unavoidable.`,
+        series.season_question
+          ? `Advance the season question: ${series.season_question}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    );
+    setTone(series.tone || next.tones[0] || "");
+    const preferredLength = next.lengths.includes(series.target_length_minutes)
+      ? series.target_length_minutes
+      : next.lengths.includes(15)
+        ? 15
+        : next.lengths[0] ?? 15;
+    setLength(preferredLength);
+    setThreads([]);
+  }
+
   async function loadConfig() {
     setLoadingConfig(true);
     setLoadError(null);
     try {
       const next = await api.config();
       setConfig(next);
-      const first = next.formulas[0];
-      if (first) {
-        setFormulaId(first.id);
-        setGoal(first.default_goal);
-        setTone(first.tone);
-        setThreads(first.threads);
+      const preferred =
+        seriesOptions.find((series) => series.id === seriesId) ??
+        seriesOptions.find((series) => series.id === initialSeriesId) ??
+        seriesOptions[0];
+      if (preferred) {
+        applySeries(preferred, next);
+      } else {
+        const first = next.formulas[0];
+        if (first) {
+          setFormulaId(first.id);
+          setGoal(first.default_goal);
+          setTone(first.tone);
+          setThreads(first.threads);
+        }
+        setLength(next.lengths.includes(15) ? 15 : next.lengths[0] ?? 15);
       }
-      setLength(next.lengths.includes(15) ? 15 : next.lengths[0] ?? 15);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -62,6 +112,7 @@ export function BriefComposer() {
 
   useEffect(() => {
     void loadConfig();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const selectedPreset: Formula | null =
@@ -73,8 +124,18 @@ export function BriefComposer() {
       ? selectedPreset.name
       : "";
 
+  const selectedSeries = seriesOptions.find((series) => series.id === seriesId) ?? null;
   const words = Math.round(length * 150);
-  const valid = resolvedFormula.length >= 2 && goal.trim().length >= 8 && tone.trim().length >= 2;
+  const valid =
+    Boolean(seriesId) &&
+    resolvedFormula.length >= 2 &&
+    goal.trim().length >= 8 &&
+    tone.trim().length >= 2;
+
+  function chooseSeries(series: SeriesCard) {
+    if (!config) return;
+    applySeries(series, config);
+  }
 
   function choosePreset(preset: Formula) {
     setCustomMode(false);
@@ -107,6 +168,7 @@ export function BriefComposer() {
     setSubmitError(null);
     try {
       const result = await api.createEpisode({
+        series_id: seriesId,
         formula: customMode ? customFormula.trim() : selectedPreset?.name ?? "",
         goal: goal.trim(),
         target_length_minutes: length,
@@ -146,6 +208,38 @@ export function BriefComposer() {
     return <BriefSkeleton />;
   }
 
+  if (!seriesOptions.length) {
+    return (
+      <div className="pb-6">
+        <div className="max-w-2xl">
+          <p className="eyebrow text-amber/80">New episode</p>
+          <h1 className="display mt-3 text-[2.7rem] leading-[0.98] text-cream sm:text-[3.4rem]">
+            Every episode needs a <em className="italic text-amber-bright">world.</em>
+          </h1>
+          <p className="pretty mt-3 text-[0.88rem] leading-relaxed text-muted">
+            Create a series first. Its genre engine, canon and cast carry into every episode.
+          </p>
+        </div>
+        <div className="mt-8">
+          <EmptyState
+            icon={Layers3}
+            title="No series to produce yet."
+            description="Choose a genre engine, generate a concept and greenlight the world. Then the room can take a brief."
+            action={
+              <Link
+                href="/series/new"
+                className="inner-light inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-b from-amber-bright via-amber to-[#d7a45e] px-5 text-[0.84rem] font-semibold text-ink"
+              >
+                <Sparkles className="size-4" />
+                Create a series
+              </Link>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="pb-6">
       <div className="max-w-2xl">
@@ -154,8 +248,8 @@ export function BriefComposer() {
           Brief the <em className="italic text-amber-bright">room.</em>
         </h1>
         <p className="pretty mt-3 text-[0.88rem] leading-relaxed text-muted">
-          Five decisions and the room takes it from there: architect, plotter, writer,
-          continuity, voice, picture. You hold every gate.
+          Choose the world, shape the brief, and the room takes it from there: architect,
+          plotter, writer, continuity, voice, picture. You hold every gate.
         </p>
       </div>
 
@@ -164,6 +258,75 @@ export function BriefComposer() {
           <section className="panel p-5 sm:p-6">
             <StepHeader
               index="01"
+              title="The series"
+              hint="The world this episode belongs to. Canon and cast stay inside it."
+            />
+            <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
+              {seriesOptions.map((series) => {
+                const active = series.id === seriesId;
+                return (
+                  <button
+                    key={series.id}
+                    type="button"
+                    onClick={() => chooseSeries(series)}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-xl border p-4 text-left transition-all duration-300",
+                      active
+                        ? "border-amber/40 bg-[linear-gradient(160deg,rgba(233,184,114,0.1),rgba(201,122,82,0.03))]"
+                        : "border-white/[0.07] bg-white/[0.015] hover:border-white/15 hover:bg-white/[0.03]",
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-[0.44rem] uppercase tracking-[0.14em] text-amber/70">
+                        {series.engine_name}
+                      </span>
+                      <span
+                        className={cn(
+                          "grid size-4 shrink-0 place-items-center rounded-full border",
+                          active
+                            ? "border-amber bg-amber text-ink"
+                            : "border-white/15 text-transparent",
+                        )}
+                      >
+                        <Check className="size-2.5" strokeWidth={3} />
+                      </span>
+                    </div>
+                    <p className="display mt-1.5 text-[1.2rem] leading-tight text-cream">
+                      {series.title}
+                    </p>
+                    <p className="mt-1 line-clamp-1 text-[0.64rem] text-faint">
+                      {series.logline || series.season_question}
+                    </p>
+                    <p className="mt-2 font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint">
+                      {pluralize(series.episode_count, "episode")} ·{" "}
+                      {series.target_length_minutes} min · {series.status}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            {selectedSeries ? (
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5">
+                <span className="font-mono text-[0.46rem] uppercase tracking-[0.12em] text-amber/75">
+                  Season question
+                </span>
+                <span className="pretty text-[0.7rem] text-cream/70">
+                  {selectedSeries.season_question || "The room is still finding it."}
+                </span>
+                <Link
+                  href={`/series/${selectedSeries.id}/bibles`}
+                  className="ml-auto font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint transition hover:text-amber"
+                >
+                  Open bibles →
+                </Link>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="panel p-5 sm:p-6">
+            <StepHeader
+              index="02"
               title="The formula"
               hint="The engine that generates the episode's pressure."
             />
@@ -255,7 +418,7 @@ export function BriefComposer() {
 
           <section className="panel p-5 sm:p-6">
             <StepHeader
-              index="02"
+              index="03"
               title="The brief"
               hint="What this episode must do — and how long it should take."
             />
@@ -322,6 +485,14 @@ export function BriefComposer() {
                   </button>
                 ))}
               </div>
+              <input
+                className="field mt-2.5"
+                aria-label="Custom tone"
+                placeholder="Or write the tone in your own words"
+                value={tone}
+                onChange={(event) => setTone(event.target.value)}
+                maxLength={120}
+              />
             </div>
 
             <div className="mt-5">
@@ -433,7 +604,10 @@ export function BriefComposer() {
                     {config.features.demo ? "Demo engine" : config.engine.model}
                   </span>
                 </div>
-                <h2 className="display mt-3 text-[2rem] leading-[1.05] text-cream">
+                <p className="mt-3 font-mono text-[0.48rem] uppercase tracking-[0.14em] text-amber/70">
+                  {selectedSeries?.title || "No series selected"}
+                </p>
+                <h2 className="display mt-1 text-[2rem] leading-[1.05] text-cream">
                   {resolvedFormula || "Untitled formula"}
                 </h2>
                 <p className="mt-1.5 text-[0.72rem] text-muted">

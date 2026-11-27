@@ -13,6 +13,8 @@ from typing import Annotated, Any, TypedDict
 class EpisodeState(TypedDict, total=False):
     # identity / inputs
     episode_id: str
+    series_id: str
+    episode_number: int | None
     brief: dict[str, Any]
     title: str
     series_bible: dict[str, Any]

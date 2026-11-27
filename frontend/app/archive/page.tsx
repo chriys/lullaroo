@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { ArchiveView } from "@/components/archive/ArchiveView";
 import { api } from "@/lib/api";
-import type { EpisodeCard } from "@/lib/types";
+import type { EpisodeCard, SeriesCard } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +13,19 @@ export const metadata: Metadata = {
 
 export default async function ArchivePage() {
   let initial: EpisodeCard[] = [];
+  let seriesOptions: SeriesCard[] = [];
   let offline = false;
   try {
-    const result = await api.listEpisodes(100);
-    initial = result.episodes;
+    const [episodesResult, seriesResult] = await Promise.all([
+      api.listEpisodes(100),
+      api.listSeries(),
+    ]);
+    initial = episodesResult.episodes;
+    seriesOptions = seriesResult.series;
   } catch {
     offline = true;
   }
-  return <ArchiveView initial={initial} offline={offline} />;
+  return (
+    <ArchiveView initial={initial} offline={offline} seriesOptions={seriesOptions} />
+  );
 }

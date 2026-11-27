@@ -6,7 +6,11 @@ import { api } from "@/lib/api";
 import type { EpisodeCard } from "@/lib/types";
 
 /** Keeps a list of episode cards warm without hammering the API on hidden tabs. */
-export function useLiveEpisodes(initial: EpisodeCard[], intervalMs = 5_000) {
+export function useLiveEpisodes(
+  initial: EpisodeCard[],
+  intervalMs = 5_000,
+  seriesId?: string,
+) {
   const [episodes, setEpisodes] = useState<EpisodeCard[]>(initial);
   const [offline, setOffline] = useState(false);
   const activeRef = useRef(true);
@@ -27,7 +31,7 @@ export function useLiveEpisodes(initial: EpisodeCard[], intervalMs = 5_000) {
         return;
       }
       try {
-        const result = await api.listEpisodes(100);
+        const result = await api.listEpisodes(100, 0, seriesId);
         if (!activeRef.current) return;
         setEpisodes(result.episodes);
         setOffline(false);
@@ -50,7 +54,7 @@ export function useLiveEpisodes(initial: EpisodeCard[], intervalMs = 5_000) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [intervalMs]);
+  }, [intervalMs, seriesId]);
 
   return { episodes, offline, setEpisodes };
 }

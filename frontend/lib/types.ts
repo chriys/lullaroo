@@ -155,7 +155,10 @@ export interface PackageInfo {
 export interface EpisodeSummary {
   id: string;
   title: string;
+  series_id: string;
+  series_slug: string | null;
   series_title: string;
+  episode_number: number | null;
   status: EpisodeStatus;
   stage: string;
   gate: GateKind | null;
@@ -200,6 +203,10 @@ export interface EpisodeSummary {
 
 export interface EpisodeCard {
   id: string;
+  series_id: string;
+  series_slug: string | null;
+  series_title: string;
+  episode_number: number | null;
   title: string;
   status: EpisodeStatus;
   stage: string;
@@ -285,11 +292,165 @@ export interface SeriesBible {
   genre: string;
   tone: string;
   rating: string;
+  engine_id: string;
+  audience: string;
+  platform: string;
+  format: string;
+  season_question: string;
+  episode_loop: string;
+  tropes: string[];
+  visual_signature: string;
+  voice_signature: string;
+  content_notes: string;
+  target_length_minutes: number;
+  season_length: number;
+  release_cadence: string;
+  heat: number;
+  tension: number;
+  humor: number;
   world_rules: string[];
   season_arc: string[];
   motifs: string[];
   continuity_ledger: string[];
   updated_at: string;
+}
+
+export interface SeriesCard {
+  id: string;
+  slug: string;
+  status: "developing" | "active" | "archived";
+  title: string;
+  logline: string;
+  premise: string;
+  genre: string;
+  tone: string;
+  rating: string;
+  engine_id: string;
+  engine_name: string;
+  audience: string;
+  platform: string;
+  format: string;
+  season_question: string;
+  episode_loop: string;
+  cliffhanger_style: string;
+  tropes: string[];
+  visual_signature: string;
+  voice_signature: string;
+  content_notes: string;
+  target_length_minutes: number;
+  season_length: number;
+  release_cadence: string;
+  heat: number;
+  tension: number;
+  humor: number;
+  season_arc: string[];
+  world_rules: string[];
+  motifs: string[];
+  continuity_ledger: string[];
+  episode_count: number;
+  completed_count: number;
+  active_count: number;
+  cast_count: number;
+  cover_url: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface SeriesDetail {
+  series: SeriesCard;
+  bible: SeriesBible;
+  characters: CharacterBible;
+}
+
+export interface GenreEngine {
+  id: string;
+  name: string;
+  promise: string;
+  genre: string;
+  tagline: string;
+  audience: string;
+  why_now: string;
+  tone: string;
+  heat: number;
+  tension: number;
+  humor: number;
+  supernatural: number;
+  violence: number;
+  target_length_minutes: number;
+  season_length: number;
+  tropes: string[];
+  lead_energy: string;
+  season_question: string;
+  episode_loop: string;
+  cliffhanger_style: string;
+  visual_signature: string;
+  voice_signature: string;
+  content_notes: string;
+  pitfalls: string[];
+}
+
+export interface ConceptLead {
+  name: string;
+  role: string;
+  age: string;
+  archetype: string;
+  want: string;
+  secret: string;
+  chemistry: string;
+}
+
+export interface ConceptScores {
+  hook: number;
+  trope_clarity: number;
+  emotional_pull: number;
+  serial_engine: number;
+  audience_fit: number;
+  freshness: number;
+  overall: number;
+}
+
+export interface SeriesConcept {
+  engine_id: string;
+  title: string;
+  logline: string;
+  promise: string;
+  premise: string;
+  genre: string;
+  tone: string;
+  audience: string;
+  platform: string;
+  format: string;
+  rating: string;
+  heat: number;
+  tension: number;
+  humor: number;
+  target_length_minutes: number;
+  season_length: number;
+  season_question: string;
+  episode_loop: string;
+  cliffhanger_style: string;
+  tropes: string[];
+  season_arc: string[];
+  world_rules: string[];
+  motifs: string[];
+  leads: ConceptLead[];
+  visual_signature: string;
+  voice_signature: string;
+  why_now: string;
+  content_notes: string;
+  scores: ConceptScores;
+}
+
+export interface ConceptIdeasInput {
+  engine_ids: string[];
+  audience: string;
+  platform: string;
+  target_length_minutes: number;
+  season_length: number;
+  heat: number;
+  tension: number;
+  humor: number;
+  notes: string;
 }
 
 export interface Character {
@@ -320,6 +481,7 @@ export interface BiblesResponse {
 }
 
 export interface CreateEpisodeInput {
+  series_id: string;
   formula: string;
   goal: string;
   target_length_minutes: number;

@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenText, LayoutGrid, LibraryBig, Plus, X } from "lucide-react";
+import { LayoutGrid, Layers3, LibraryBig, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -12,8 +12,8 @@ import { EngineStatus } from "./EngineStatus";
 
 const NAV = [
   { href: "/", label: "Studio", icon: LayoutGrid, hint: "The room" },
+  { href: "/series", label: "Series", icon: Layers3, hint: "Worlds & canon" },
   { href: "/archive", label: "Archive", icon: LibraryBig, hint: "Past episodes" },
-  { href: "/bibles", label: "Bibles", icon: BookOpenText, hint: "Canon & cast" },
 ];
 
 export function Sidebar({
@@ -51,6 +51,13 @@ export function Sidebar({
       >
         <Plus className="size-4" strokeWidth={2.5} />
         New episode
+      </Link>
+      <Link
+        href="/series/new"
+        onClick={onNavigate}
+        className="mt-2 flex h-8 items-center justify-center rounded-lg border border-white/[0.06] font-mono text-[0.5rem] uppercase tracking-[0.14em] text-faint transition hover:border-amber/20 hover:text-amber"
+      >
+        New series
       </Link>
 
       <nav className="mt-7 flex flex-col gap-1">

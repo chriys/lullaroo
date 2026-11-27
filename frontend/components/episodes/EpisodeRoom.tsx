@@ -203,9 +203,17 @@ export function EpisodeRoom({ initial }: { initial: EpisodeSummary }) {
                 {episode.id}
               </span>
               <span className="h-3 w-px bg-white/10" />
-              <span className="font-mono text-[0.52rem] uppercase tracking-[0.16em] text-faint">
+              <Link
+                href={`/series/${episode.series_id}`}
+                className="font-mono text-[0.52rem] uppercase tracking-[0.16em] text-faint transition hover:text-amber"
+              >
                 {episode.series_title || "Lullaroo"}
-              </span>
+              </Link>
+              {episode.episode_number ? (
+                <span className="font-mono text-[0.52rem] uppercase tracking-[0.16em] text-faint/60">
+                  EP {String(episode.episode_number).padStart(2, "0")}
+                </span>
+              ) : null}
             </div>
             <h1 className="display mt-3 balance text-[2rem] leading-[0.98] text-cream sm:text-[2.9rem] lg:text-[3.3rem]">
               {episode.title}

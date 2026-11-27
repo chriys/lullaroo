@@ -30,6 +30,10 @@ PRODUCED EPISODE HISTORY
 TASK
 Update the series bible for the episode about to be produced.
 - Preserve every established fact. Never silently rename characters, places or rules.
+- Preserve the series engine and show metadata: engine_id, audience, platform, format,
+  season_question, episode_loop, tropes, visual_signature, voice_signature,
+  content_notes, target_length_minutes, season_length, release_cadence, heat, tension,
+  humour and rating. Do not replace them with generic defaults.
 - If the bible is empty or unformed, establish: title, logline, premise, genre, tone,
   4–6 testable world rules, a 6–8 beat season arc, and 3–5 motifs that fit the brief.
 - Extend the season arc only where the brief requires it. Keep existing beats intact.

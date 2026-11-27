@@ -8,13 +8,16 @@ import type { BiblesResponse, StudioConfig } from "@/lib/types";
 export function BiblesStrip({
   bibles,
   config,
+  seriesId,
 }: {
   bibles: BiblesResponse | null;
   config: StudioConfig | null;
+  seriesId?: string;
 }) {
   if (!bibles && !config) return null;
   const series = bibles?.series;
   const characters = bibles?.characters?.characters ?? [];
+  const biblesHref = seriesId ? `/series/${seriesId}/bibles` : "/series";
 
   return (
     <section className="mt-12">
@@ -26,7 +29,7 @@ export function BiblesStrip({
           </h2>
         </div>
         <Link
-          href="/bibles"
+          href={biblesHref}
           className="group flex items-center gap-2 text-[0.76rem] text-muted transition hover:text-cream"
         >
           Open the bibles
@@ -36,7 +39,7 @@ export function BiblesStrip({
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {series ? (
-          <Link href="/bibles" className="panel panel-hover group p-5">
+          <Link href={biblesHref} className="panel panel-hover group p-5">
             <div className="flex items-start justify-between">
               <span className="grid size-9 place-items-center rounded-lg border border-amber/15 bg-amber/[0.05] text-amber">
                 <BookOpenText className="size-4" strokeWidth={1.6} />
@@ -59,7 +62,7 @@ export function BiblesStrip({
         ) : null}
 
         {characters.length ? (
-          <Link href="/bibles" className="panel panel-hover group p-5">
+          <Link href={biblesHref} className="panel panel-hover group p-5">
             <div className="flex items-start justify-between">
               <span className="grid size-9 place-items-center rounded-lg border border-sage/15 bg-sage/[0.05] text-sage">
                 <Users className="size-4" strokeWidth={1.6} />

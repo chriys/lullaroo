@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from memory.models import SeriesConcept
+
 GateAction = Literal[
     "approve",
     "edit",
@@ -18,12 +20,38 @@ GateAction = Literal[
 
 
 class CreateEpisodeRequest(BaseModel):
+    series_id: str | None = Field(default=None, min_length=2, max_length=80)
     formula: str = Field(min_length=2, max_length=160)
     goal: str = Field(min_length=8, max_length=2000)
     target_length_minutes: int = Field(default=15, ge=5, le=30)
     tone: str = Field(default="Dark romantic suspense", min_length=2, max_length=120)
     open_threads: list[str] = Field(default_factory=list, max_length=8)
     title_hint: str | None = Field(default=None, max_length=120)
+
+
+class ConceptIdeasRequest(BaseModel):
+    engine_ids: list[str] = Field(min_length=1, max_length=2)
+    audience: str = Field(default="Gen Z · 18–24", min_length=2, max_length=120)
+    platform: str = Field(default="Serialized audio drama", min_length=2, max_length=120)
+    target_length_minutes: int = Field(default=15, ge=5, le=30)
+    season_length: int = Field(default=8, ge=4, le=24)
+    heat: int = Field(default=3, ge=0, le=5)
+    tension: int = Field(default=4, ge=0, le=5)
+    humor: int = Field(default=1, ge=0, le=5)
+    notes: str = Field(default="", max_length=2000)
+
+
+class CreateSeriesRequest(BaseModel):
+    concept: SeriesConcept
+
+
+class UpdateSeriesRequest(BaseModel):
+    status: Literal["developing", "active", "archived"] | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=140)
+    logline: str | None = Field(default=None, max_length=400)
+    audience: str | None = Field(default=None, max_length=120)
+    platform: str | None = Field(default=None, max_length=120)
+    release_cadence: str | None = Field(default=None, max_length=80)
 
 
 class ResumeRequest(BaseModel):

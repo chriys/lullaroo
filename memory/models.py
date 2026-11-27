@@ -65,6 +65,26 @@ class SeriesBible(BaseModel):
     genre: str = ""
     tone: str = ""
     rating: str = "PG-13"
+    engine_id: str = Field(default="custom", description="genre engine this series was grown from")
+    audience: str = Field(default="Gen Z · 18–24", description="who the series is written for")
+    platform: str = Field(default="Serialized audio drama", description="primary listening surface")
+    format: str = Field(default="Daily audio drama · 15 min", description="release format")
+    season_question: str = Field(
+        default="", description="the question the whole season must answer"
+    )
+    episode_loop: str = Field(
+        default="", description="the repeatable engine of each episode"
+    )
+    tropes: list[str] = Field(default_factory=list)
+    visual_signature: str = Field(default="", description="recurring palette, lens and motifs")
+    voice_signature: str = Field(default="", description="narration and sound design signature")
+    content_notes: str = Field(default="", description="rating, warnings and audience guardrails")
+    target_length_minutes: int = Field(default=15, ge=3, le=45)
+    season_length: int = Field(default=8, ge=1, le=52)
+    release_cadence: str = Field(default="daily")
+    heat: int = Field(default=3, ge=0, le=5)
+    tension: int = Field(default=4, ge=0, le=5)
+    humor: int = Field(default=1, ge=0, le=5)
     world_rules: list[str] = Field(default_factory=list)
     season_arc: list[str] = Field(default_factory=list)
     motifs: list[str] = Field(default_factory=list)
@@ -72,6 +92,64 @@ class SeriesBible(BaseModel):
         default_factory=list, description="one line per produced episode: what is now canon"
     )
     updated_at: str = ""
+
+
+class ConceptLead(BaseModel):
+    name: str = Field(description="full name, contemporary and specific")
+    role: str = Field(default="lead", description="lead, co-lead, antagonist, confidant")
+    age: str = Field(default="22", description="age or age range; leads must be adults 18+")
+    archetype: str = Field(description="the story machine this person is")
+    want: str = ""
+    secret: str = ""
+    chemistry: str = Field(description="why these two collide, not just why they are hot")
+
+
+class ConceptScores(BaseModel):
+    hook: float = Field(ge=0, le=10)
+    trope_clarity: float = Field(ge=0, le=10)
+    emotional_pull: float = Field(ge=0, le=10)
+    serial_engine: float = Field(ge=0, le=10)
+    audience_fit: float = Field(ge=0, le=10)
+    freshness: float = Field(ge=0, le=10)
+    overall: float = Field(ge=0, le=10)
+
+
+class SeriesConcept(BaseModel):
+    """A greenlight-ready series idea, before the bibles are assembled."""
+
+    engine_id: str
+    title: str
+    logline: str
+    promise: str = Field(description="the one-sentence promise a listener repeats")
+    premise: str
+    genre: str
+    tone: str
+    audience: str = "Gen Z · 18–24"
+    platform: str = "Serialized audio drama"
+    format: str = "Daily audio drama · 15 min"
+    rating: str = "PG-13"
+    heat: int = Field(default=3, ge=0, le=5)
+    tension: int = Field(default=4, ge=0, le=5)
+    humor: int = Field(default=1, ge=0, le=5)
+    target_length_minutes: int = Field(default=15, ge=3, le=45)
+    season_length: int = Field(default=8, ge=1, le=52)
+    season_question: str = Field(description="the question the whole season must answer")
+    episode_loop: str = Field(description="the repeatable engine of each episode")
+    cliffhanger_style: str = ""
+    tropes: list[str] = Field(default_factory=list)
+    season_arc: list[str] = Field(min_length=4)
+    world_rules: list[str] = Field(min_length=3)
+    motifs: list[str] = Field(default_factory=list)
+    leads: list[ConceptLead] = Field(min_length=2, max_length=4)
+    visual_signature: str = ""
+    voice_signature: str = ""
+    why_now: str = Field(default="", description="the audience tension this makes feel current")
+    content_notes: str = ""
+    scores: ConceptScores
+
+
+class ConceptCandidates(BaseModel):
+    concepts: list[SeriesConcept] = Field(min_length=1, max_length=4)
 
 
 class OutlineBeat(BaseModel):
@@ -172,6 +250,8 @@ class ScenePlan(BaseModel):
 
 class EpisodeManifest(BaseModel):
     episode_id: str
+    series_id: str = ""
+    episode_number: int | None = None
     title: str
     series_title: str = ""
     logline: str = ""

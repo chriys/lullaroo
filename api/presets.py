@@ -99,4 +99,4 @@ TONE_PRESETS = [
     "Slow-burn literary drama",
 ]
 
-LENGTH_OPTIONS = [10, 15, 20, 25]
+LENGTH_OPTIONS = [10, 12, 15, 18, 20, 25]
