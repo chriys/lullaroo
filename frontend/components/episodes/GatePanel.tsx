@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AudioLines,
   BookOpenText,
   Check,
   ImageIcon,
@@ -24,6 +25,7 @@ const ACTION_ICONS: Record<GateAction, ReactNode> = {
   regenerate: <RefreshCw className="size-4" />,
   regenerate_visuals: <ImageIcon className="size-4" />,
   regenerate_audio: <Volume2 className="size-4" />,
+  regenerate_sound: <AudioLines className="size-4" />,
   revise: <Undo2 className="size-4" />,
   reject: <X className="size-4" />,
 };
@@ -33,7 +35,8 @@ const ACTION_TEXT: Record<GateAction, string> = {
   edit: "Edit & approve",
   regenerate: "Another pass",
   regenerate_visuals: "Cut new visuals",
-  regenerate_audio: "Rebuild audio",
+  regenerate_audio: "Rebuild narration",
+  regenerate_sound: "Regenerate sound",
   revise: "Revise script",
   reject: "Reject episode",
 };

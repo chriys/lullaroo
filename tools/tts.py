@@ -1,36 +1,70 @@
-"""Narration tool built on OpenAI TTS.
+"""Narration rendering on ElevenLabs and Google Cloud Chirp 3 HD.
 
-Each TTS segment becomes its own mp3 (long lines are split under the API's
+Each TTS segment becomes its own mp3 (long lines are split under the provider's
 character limit), all segments are concatenated into a single episode track,
-and exact timings are measured with ffprobe.  When no OpenAI key is present we
-generate timed silence instead, so the rest of the production line — especially
-the animated video — still runs end to end.
+and exact timings are measured with ffprobe.  When the chosen provider has no
+API key we generate timed silence instead, so the rest of the production line —
+especially the animated video — still runs end to end.
+
+Acting is provider-specific:
+
+* ElevenLabs ``eleven_v3`` gets inline audio tags (``[whispers]``, ``[sad]``…)
+  and expressive voice settings derived from the segment's direction.
+* Chirp 3 HD has no SSML and rejects the ``pitch`` parameter, so the direction
+  becomes speaking rate and volume gain.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
 from core.config import Settings
 from core.logging import get_logger
-from memory.models import TTS_VOICES, TTSSegment
+from core.voices import (
+    default_narrator_voice,
+    elevenlabs_performance,
+    elevenlabs_script,
+    emotion_for,
+    google_audio_config,
+    is_valid_voice,
+    normalize_provider,
+    provider_env,
+    provider_label,
+    provider_model,
+    provider_spec,
+    resolve_character_voice,
+)
+from memory.models import TTSSegment
 from tools.ffmpeg import FFmpegError, probe_duration, run_ffmpeg, write_silence
 
 logger = get_logger("lullaroo.tts")
 
-OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech"
 LEAD_IN = 0.7
 TAIL = 1.1
 SAMPLE_RATE = 24000
+NARRATOR_SPEAKERS = {
+    "NARRATOR",
+    "NARRATION",
+    "NARRATIVE",
+    "VOICE OVER",
+    "V.O.",
+    "ANNOUNCER",
+}
 
 
 class TTSRequestError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass
@@ -40,16 +74,15 @@ class SynthesisResult:
     segments: list[dict] = field(default_factory=list)
     narration: bool = False
     note: str = ""
-
-
-def _normalize_voice(voice: str, fallback: str) -> str:
-    cleaned = (voice or "").strip().lower()
-    return cleaned if cleaned in TTS_VOICES else fallback
+    provider: str = ""
+    model: str = ""
+    narration_path: Path | None = None
 
 
 def sanitize_for_speech(text: str) -> str:
     cleaned = re.sub(r"[*_`#>]+", "", text)
     cleaned = re.sub(r"\[[^\]]{0,80}\]", " ", cleaned)
+    cleaned = re.sub(r"\(\s*SFX\s*:[^)]{0,200}\)", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -93,6 +126,19 @@ def estimate_seconds(text: str) -> float:
     return max(0.9, words / 2.55 + 0.25)
 
 
+def _segment_voice(
+    provider: str, segment: TTSSegment, narrator: str, single_narrator: bool = False
+) -> str:
+    if single_narrator:
+        # The normalizer stamps every segment with the director's narrator pick.
+        return segment.voice if is_valid_voice(provider, segment.voice) else narrator
+    speaker = (segment.speaker or "NARRATOR").strip().upper()
+    if speaker in NARRATOR_SPEAKERS:
+        # Honour the director's narrator pick; fall back only for old scripts.
+        return segment.voice if is_valid_voice(provider, segment.voice) else narrator
+    return resolve_character_voice(provider, segment.voice)
+
+
 class TTSTool:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -109,32 +155,116 @@ class TTSTool:
             await self._client.aclose()
             self._client = None
 
-    async def _openai_speech(self, text: str, voice: str, out_path: Path) -> None:
+    async def _post(self, url: str, *, headers: dict[str, str], payload: dict, params: dict | None = None) -> bytes:
         last_error: Exception | None = None
         for attempt in range(3):
             try:
                 client = await self._http()
-                response = await client.post(
-                    OPENAI_SPEECH_URL,
-                    headers={"Authorization": f"Bearer {self.settings.openai_api_key}"},
-                    json={
-                        "model": self.settings.tts_model,
-                        "voice": voice,
-                        "input": text,
-                        "response_format": "mp3",
-                        "speed": self.settings.tts_speed,
-                    },
-                )
-                if response.status_code != 200:
-                    raise TTSRequestError(
-                        f"OpenAI TTS {response.status_code}: {response.text[:300]}"
-                    )
-                out_path.write_bytes(response.content)
-                return
-            except (httpx.HTTPError, TTSRequestError) as exc:
+                response = await client.post(url, headers=headers, json=payload, params=params)
+                if response.status_code == 200:
+                    return response.content
+                message = f"TTS {response.status_code}: {response.text[:300]}"
+                if response.status_code in {401, 403}:
+                    raise TTSRequestError(message, response.status_code)
+                if response.status_code in {408, 409, 425, 429, 500, 502, 503, 504}:
+                    last_error = TTSRequestError(message, response.status_code)
+                    await asyncio.sleep(1.2 * (attempt + 1))
+                    continue
+                raise TTSRequestError(message, response.status_code)
+            except httpx.HTTPError as exc:
                 last_error = exc
                 await asyncio.sleep(1.2 * (attempt + 1))
-        raise TTSRequestError(str(last_error))
+        raise TTSRequestError(str(last_error), getattr(last_error, "status", 0))
+
+    async def _elevenlabs_speech(
+        self, text: str, voice: str, out_path: Path, direction: str
+    ) -> None:
+        key = self.settings.elevenlabs_api_key
+        if not key:
+            raise TTSRequestError("ELEVENLABS_API_KEY is not set", 401)
+        spec = provider_spec("elevenlabs")
+        model = self.settings.elevenlabs_model or "eleven_v3"
+        emotion = emotion_for(direction, text)
+        payload: dict = {
+            "text": elevenlabs_script(text, emotion, model),
+            "model_id": model,
+            "voice_settings": {
+                **elevenlabs_performance(emotion),
+                "speed": max(0.7, min(1.2, self.settings.tts_speed)),
+            },
+        }
+        url = f"{self.settings.elevenlabs_base_url.rstrip('/')}/text-to-speech/{quote(voice, safe='')}"
+        headers = {
+            "xi-api-key": key,
+            "Accept": "audio/mpeg",
+            "Content-Type": "application/json",
+        }
+        params = {"output_format": self.settings.elevenlabs_output_format}
+        try:
+            audio = await self._post(url, headers=headers, payload=payload, params=params)
+        except TTSRequestError as exc:
+            fallback = spec.fallback_model
+            model_blocked = exc.status in {400, 403, 404, 422}
+            if not fallback or model == fallback or not model_blocked:
+                raise
+            logger.warning("ElevenLabs model %s rejected; retrying with %s", model, fallback)
+            payload["model_id"] = fallback
+            payload["text"] = text
+            try:
+                audio = await self._post(url, headers=headers, payload=payload, params=params)
+            except TTSRequestError as retry_exc:
+                raise TTSRequestError(str(retry_exc), retry_exc.status) from retry_exc
+        out_path.write_bytes(audio)
+
+    async def _google_speech(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        direction: str,
+    ) -> None:
+        key = self.settings.google_tts_api_key
+        if not key:
+            raise TTSRequestError("GOOGLE_TTS_API_KEY is not set", 401)
+        emotion = emotion_for(direction, text)
+        locale = (
+            "-".join(voice.split("-")[:2])
+            if voice.startswith("en-") and voice.count("-") >= 2
+            else self.settings.google_tts_language_code
+        )
+        payload = {
+            "input": {"text": text},
+            "voice": {"languageCode": locale, "name": voice},
+            "audioConfig": google_audio_config(emotion, self.settings.tts_speed),
+        }
+        headers = {"X-Goog-Api-Key": key, "Content-Type": "application/json"}
+        url = f"{self.settings.google_tts_base_url.rstrip('/')}/text:synthesize"
+        response = await self._post(
+            url, headers=headers, payload=payload, params={"key": key}
+        )
+        try:
+            audio_content = json.loads(response.decode("utf-8")).get("audioContent")
+        except (ValueError, AttributeError) as exc:
+            raise TTSRequestError(f"Chirp 3 HD returned malformed JSON: {exc}") from exc
+        if not audio_content:
+            raise TTSRequestError("Chirp 3 HD returned no audioContent")
+        try:
+            out_path.write_bytes(base64.b64decode(audio_content))
+        except (ValueError, TypeError) as exc:
+            raise TTSRequestError(f"Chirp 3 HD returned invalid audio: {exc}") from exc
+
+    async def _speak(
+        self,
+        provider: str,
+        text: str,
+        voice: str,
+        out_path: Path,
+        direction: str,
+    ) -> None:
+        if provider == "google_chirp3":
+            await self._google_speech(text, voice, out_path, direction)
+        else:
+            await self._elevenlabs_speech(text, voice, out_path, direction)
 
     async def _silence(self, directory: Path, seconds: float) -> Path:
         key = max(50, int(round(seconds * 1000)))
@@ -152,7 +282,17 @@ class TTSTool:
         title: str,
         segments: list[TTSSegment],
         episode_dir: Path,
+        provider: str | None = None,
+        single_narrator: bool = False,
     ) -> SynthesisResult:
+        provider_id = normalize_provider(
+            provider or self.settings.resolved_tts_provider,
+            self.settings.resolved_tts_provider,
+        )
+        available = self.settings.tts_provider_available(provider_id)
+        narrator = default_narrator_voice(provider_id)
+        model = provider_model(provider_id, self.settings)
+
         audio_dir = episode_dir / "audio"
         segment_dir = audio_dir / "segments"
         silence_dir = audio_dir / "_silence"
@@ -171,15 +311,17 @@ class TTSTool:
         spoken_segments = [seg for seg in segments if sanitize_for_speech(seg.text)]
         total = len(spoken_segments)
         for index, segment in enumerate(spoken_segments):
-            voice = _normalize_voice(segment.voice, self.settings.tts_default_voice)
+            voice = _segment_voice(provider_id, segment, narrator, single_narrator)
             chunks = split_for_tts(segment.text, self.settings.tts_max_chars)
             chunk_paths: list[Path] = []
             for chunk_index, chunk in enumerate(chunks):
                 path = segment_dir / f"seg-{index:03d}-{chunk_index:02d}.mp3"
                 estimated = estimate_seconds(chunk)
-                if self.settings.tts_available:
+                if available:
                     try:
-                        await self._openai_speech(chunk, voice, path)
+                        await self._speak(
+                            provider_id, chunk, voice, path, segment.direction
+                        )
                         synthesized += 1
                     except TTSRequestError as exc:
                         logger.warning("tts failed for segment %d: %s", index, exc)
@@ -218,7 +360,7 @@ class TTSTool:
             lines.append(f"file '{escaped}'")
         concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        audio_path = audio_dir / "episode.mp3"
+        narration_path = audio_dir / "narration.mp3"
         await run_ffmpeg(
             [
                 "-f",
@@ -235,10 +377,15 @@ class TTSTool:
                 "1",
                 "-b:a",
                 "128k",
-                str(audio_path),
+                str(narration_path),
             ],
             timeout=600,
         )
+        # Keep ``episode.mp3`` as the narration master until sound design
+        # replaces it with the mixed track.  Existing episodes and clients
+        # continue to resolve the same artifact.
+        audio_path = audio_dir / "episode.mp3"
+        shutil.copy2(narration_path, audio_path)
 
         # Measure real durations and build an accurate timing map.
         durations: dict[str, float] = {}
@@ -273,22 +420,30 @@ class TTSTool:
 
         duration = await probe_duration(audio_path)
         note = ""
-        narration = self.settings.tts_available and failures == 0 and synthesized > 0
-        if not self.settings.tts_available:
+        narration = available and failures == 0 and synthesized > 0
+        if not available:
             note = (
-                "No OPENAI_API_KEY set — Lullaroo generated a timed silent track so the "
-                "video pipeline can complete. Add a key and regenerate media for narration."
+                f"No {provider_env(provider_id)} set for {provider_label(provider_id)} — "
+                "Lullaroo generated a timed silent track so the video pipeline can complete. "
+                "Add the key or choose the other narrator, then regenerate media."
             )
         elif failures:
             note = f"{failures} narration chunk(s) fell back to silence after TTS errors."
 
         logger.info(
-            "audio ready %.1fs, %d segments, narration=%s", duration, len(timed_segments), narration
+            "audio ready %.1fs, %d segments, provider=%s narration=%s",
+            duration,
+            len(timed_segments),
+            provider_id,
+            narration,
         )
         return SynthesisResult(
             audio_path=audio_path,
+            narration_path=narration_path,
             duration=duration,
             segments=timed_segments,
             narration=narration,
             note=note,
+            provider=provider_id,
+            model=model,
         )

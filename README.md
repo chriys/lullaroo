@@ -19,9 +19,11 @@ One brief becomes a complete episode:
 1. **Outline** — two candidate spines, scored by an outline critic, looping until one clears the bar.
 2. **Script** — drafted, continuity-checked, retention-polished, and scored by a quality critic (loop).
 3. **Narration** — the voice director casts TTS voices and the production adapter renders timed audio.
-4. **Picture** — Flux stills, a title card, and a Ken Burns cut assembled with ffmpeg.
-5. **Package** — script, audio, video, manifest and bibles zipped together.
-6. **Canon** — a final approval writes the episode into the series ledger.
+4. **Sound design** — self-hosted Stable Audio 3 renders the writer's `(SFX: ...)` cues plus
+   ambience beds from the series sound signature; ffmpeg ducks them under narration and masters the mix.
+5. **Picture** — Flux stills, a title card, and a Ken Burns cut assembled with ffmpeg.
+6. **Package** — script, mixed audio, narration stem, SFX plan/manifest, video and bibles zipped together.
+7. **Canon** — a final approval writes the episode into the series ledger.
 
 Four human gates interrupt the graph: **outline → polished script → picture & sound → final approval**.
 Every gate can be approved, edited inline, regenerated with notes, or rejected.
@@ -69,9 +71,10 @@ ffmpeg -version
 # 1. configure (everything has a working default)
 cp .env.example .env
 # Optional, for a live production:
-#   DEEPSEEK_API_KEY  — outlines, scripts, critiques
-#   OPENAI_API_KEY    — narration (tts-1)
-#   FAL_KEY           — Flux.1 Schnell stills
+#   DEEPSEEK_API_KEY   — outlines, scripts, critiques
+#   ELEVENLABS_API_KEY — cinematic narration (default provider)
+#   GOOGLE_TTS_API_KEY — Google Cloud Chirp 3 HD narration (alternative)
+#   FAL_KEY            — Flux.1 Schnell stills
 
 # 2. install backend
 uv sync --extra dev
@@ -122,7 +125,7 @@ The API is at **http://127.0.0.1:8000** (docs at `/docs`, health at `/api/health
                               ▼                          │
                        voice adapter                     │
                               ▼                          │
-                    production (OpenAI TTS)              │
+               production (ElevenLabs / Chirp 3 HD)      │
                               ▼                          │
                  animation (Flux + ffmpeg)               │
                               ▼                          │
@@ -151,8 +154,8 @@ The API is at **http://127.0.0.1:8000** (docs at `/docs`, health at `/api/health
 | Continuity Checker | Finds contradictions against bibles, history and the outline |
 | Engagement Optimizer | Sharpens hooks, tension and retention; applies continuity fixes |
 | Quality Critic | Scores pacing, tension, dialogue, payoff, continuity and cliffhanger |
-| Style & Voice Adapter | Converts the script into a TTS segment plan with voices and directions |
-| Production Adapter | Renders narration (OpenAI `tts-1`, or timed silence in demo) |
+| Style & Voice Adapter | Converts the script into a TTS segment plan with cast voices and acting directions |
+| Production Adapter | Renders narration on ElevenLabs or Google Cloud Chirp 3 HD (timed silence without a key) |
 | Animation / Video Composer | Plans scenes, generates Flux stills, builds the Ken Burns cut |
 
 Agents share a single provider-agnostic gateway (`core/llm.py`) with strict JSON
@@ -178,12 +181,14 @@ api/          FastAPI surface: series, concepts, lifecycle, resume, artifacts, S
               genres.py = the curated genre-engine catalog
 graph/        LangGraph state, nodes, conditional edges, checkpointer runner
 agents/       One module per specialist agent + the deterministic demo engine
-tools/        ArtifactStore, OpenAI TTS, Flux images, ffmpeg/Ken Burns, packaging
+tools/        ArtifactStore, ElevenLabs/Chirp 3 HD TTS, SFX planner/client/mixer,
+              Flux images, ffmpeg/Ken Burns, packaging
+services/sfx/ Stable Audio 3 sidecar (FastAPI, CPU/GPU, fake backend for tests)
 memory/       SQLite store (series-scoped), Pydantic contracts, seed bibles
 core/         Settings, LLM gateway, logging, utilities
 frontend/     Next.js 15 studio (App Router, Tailwind v4, framer-motion)
-scripts/      Probe utilities for media/API experiments
-tests/        Routing, artifact safety, summary contract, JSON repair
+scripts/      Probe utilities for media/API experiments (probe_sfx.py)
+tests/        Routing, artifact safety, summary contract, SFX plan/client/mixer
 ```
 
 - **Resumable by design.** LangGraph checkpoints live in `data/runtime/checkpoints.sqlite`.
@@ -212,8 +217,13 @@ Copy `.env.example` to `.env`. The important switches:
 | --- | --- | --- |
 | `LLM_PROVIDER` | `deepseek` | `deepseek`, `openai`, or `custom` |
 | `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` | — | Text generation (DeepSeek is default) |
-| `OPENAI_API_KEY` | — | Also enables OpenAI `tts-1` narration |
+| `TTS_PROVIDER` | `elevenlabs` | Default narrator: `elevenlabs` or `google_chirp3` (overridable per episode) |
+| `ELEVENLABS_API_KEY` | — | Enables ElevenLabs narration with acting tags |
+| `GOOGLE_TTS_API_KEY` | — | Enables Google Cloud Chirp 3 HD narration |
 | `FAL_KEY` | — | Enables Flux.1 Schnell stills |
+| `SFX_ENABLED` | `false` | Enables the self-hosted Stable Audio 3 sidecar |
+| `SFX_SIDECAR_URL` | `http://127.0.0.1:8765` | SFX inference service base URL |
+| `SFX_MODEL` | `small-sfx` | `small-sfx` (CPU) or `medium` (GPU) |
 | `DEMO_MODE` | `auto` | `auto` = demo when no LLM key; `on`/`off` to force |
 | `OUTLINE_SCORE_THRESHOLD` | `8.0` | Minimum critic score to reach the outline gate |
 | `MAX_OUTLINE_ITERATIONS` | `3` | Outline regeneration cap |
@@ -232,8 +242,80 @@ LLM_PROVIDER=openai LLM_MODEL=gpt-4.1-mini      # OpenAI text
 LLM_PROVIDER=custom LLM_BASE_URL=… LLM_API_KEY=… LLM_MODEL=…
 ```
 
-Costs stay intentionally low: DeepSeek Chat, `tts-1`, Flux Schnell (4 steps),
-two outline candidates and five frames per episode by default.
+Costs stay intentionally low: DeepSeek Chat, one premium narrator pass
+(ElevenLabs or Chirp 3 HD), Flux Schnell (4 steps), two outline candidates and
+five frames per episode by default.
+
+---
+
+## Self-hosted sound design
+
+Stable Audio 3 Small-SFX renders the script's `(SFX: ...)` cues and a low
+ambience bed per scene. The mix is built once with ffmpeg, loudness-normalised
+to −16 LUFS, and written back to `audio/episode.mp3`; the narration stem stays
+at `audio/narration.mp3`. `SFX_ENABLED=false` keeps the old narration-only path.
+
+### What it needs
+
+- Linux x86_64 VM: 4 vCPU, 16 GB RAM, 30 GB SSD, no GPU (PyTorch Small-SFX).
+  The optimized TFLite backend fits 4 vCPU/8 GB if you need a smaller box.
+- Docker + Compose; ffmpeg/ffprobe in the API image.
+- An HF account that has accepted the
+  [Stable Audio 3 Community License](https://huggingface.co/stabilityai/stable-audio-3-small-sfx);
+  a read token in `.hf_token` (or `HF_TOKEN_FILE`).
+- ~3.5 GB of weights, baked into the sidecar image at build time.
+- One API replica: SQLite, checkpoints and the in-process run registry assume a
+  single owner. Put TLS and auth in front; the app has none.
+- The license is free under US $1M annual revenue; above that, an Enterprise
+  license is required. “Powered by Stability AI” appears in the studio footer,
+  the sound panel and the SFX manifest; see `NOTICE` and `LICENSES/`.
+
+### Local (`fake` backend, no weights)
+
+```bash
+SA3_BACKEND=fake uv run uvicorn services.sfx.app:app --port 8765
+# .env
+SFX_ENABLED=true
+SFX_SIDECAR_URL=http://127.0.0.1:8765
+```
+
+The fake backend returns a deterministic stereo tone so the planner, client,
+mixer, API and UI can be exercised without a model download.
+
+### Local (real model)
+
+```bash
+# one-time: sidecar environment (torch + Stable Audio 3)
+uv sync --project services/sfx
+HF_TOKEN=hf_... HF_HOME=./data/hf PYTHONPATH=. \
+  SA3_MODEL=small-sfx SA3_DEVICE=cpu SA3_THREADS=4 \
+  uv run --project services/sfx uvicorn services.sfx.app:app --port 8765
+uv run python scripts/probe_sfx.py --url http://127.0.0.1:8765
+```
+
+First run downloads ~3.5 GB. `scripts/probe_sfx.py` prints 2/8/24 s latency,
+real-time factor, sample rate and channels.
+
+### Production
+
+```bash
+cp .env.prod.example .env
+echo "hf_..." > .hf_token       # token whose account accepted the license
+docker compose up -d --build api sfx
+docker compose --profile studio up -d studio
+```
+
+The sidecar has no published port; the API reaches it at `http://sfx:8765`.
+Weights are baked into the image (`PREFETCH_WEIGHTS=1`, BuildKit secret
+`hf_token`); set `PREFETCH_WEIGHTS=0` only for fake/no-model images. The
+sidecar is one worker deliberately: CPU generation is serialised.
+
+Optional higher quality: `SA3_MODEL=medium` on a CUDA host (FlashAttention 2,
+≥8 GB VRAM, ~6.5 GB peak, 380 s max). The included image installs CPU PyTorch,
+so build a CUDA variant with `--index-url .../cu126` and `flash-attn`; the
+`/v1/sfx` contract is unchanged. Point `SFX_SIDECAR_URL` at the GPU box and set
+`SFX_MODEL=medium`. Stable Audio 3 Large is API/enterprise-only and cannot be
+self-hosted.
 
 ---
 
@@ -325,7 +407,7 @@ This directory is gitignored and safe to delete; seed bibles are restored from
 | --- | --- |
 | “Studio engine is unreachable” | Start the API on port 8000; check `NEXT_PUBLIC_API_URL` |
 | Video step fails | Install `ffmpeg`/`ffprobe` and ensure they are on PATH |
-| No narration | Set `OPENAI_API_KEY`; otherwise the line renders timed silence by design |
+| No narration | Set `ELEVENLABS_API_KEY` or `GOOGLE_TTS_API_KEY`; otherwise the line renders timed silence by design |
 | No images | Set `FAL_KEY`; otherwise the line renders procedural title cards |
 | Episode stuck after restart | Use **Continue the run** in the room; checkpoints are durable |
 | CORS errors | Add the studio origin to `CORS_ORIGINS` |

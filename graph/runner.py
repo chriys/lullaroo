@@ -51,7 +51,7 @@ class RunManager:
             if self.is_running(episode_id):
                 raise RunConflict("This episode is already running")
             await self.runtime.store.update_episode(
-                episode_id, status="running", stage="prepare", gate=None
+                episode_id, status="running", stage="prepare", gate=None, error=""
             )
             self._spawn(episode_id, initial_state)
 
@@ -63,7 +63,7 @@ class RunManager:
             if not snapshot.interrupts:
                 raise RunConflict("This episode is not waiting for a review")
             await self.runtime.store.update_episode(
-                episode_id, status="running", gate=None
+                episode_id, status="running", gate=None, error=""
             )
             self._spawn(episode_id, Command(resume=decision))
 
@@ -77,7 +77,7 @@ class RunManager:
             if not snapshot.next:
                 raise RunConflict("There is no paused run to continue")
             await self.runtime.store.update_episode(
-                episode_id, status="running", gate=None
+                episode_id, status="running", gate=None, error=""
             )
             self._spawn(episode_id, None)
 

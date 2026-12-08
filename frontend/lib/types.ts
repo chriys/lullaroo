@@ -17,6 +17,7 @@ export type GateAction =
   | "regenerate"
   | "regenerate_visuals"
   | "regenerate_audio"
+  | "regenerate_sound"
   | "revise"
   | "reject";
 
@@ -32,6 +33,36 @@ export interface GatePayload {
   actions: GateAction[];
 }
 
+export type TTSProviderId = "elevenlabs" | "google_chirp3";
+
+export interface TTSVoice {
+  id: string;
+  name: string;
+  descriptor: string;
+  label: string;
+  archetypes: string[];
+  best_for: string;
+  locale: string;
+}
+
+export interface TTSProviderConfig {
+  id: TTSProviderId;
+  label: string;
+  short_label: string;
+  description: string;
+  env_var: string;
+  docs_url: string;
+  model: string;
+  available: boolean;
+  default_voice: string;
+  voices: TTSVoice[];
+}
+
+export interface TTSConfig {
+  default_provider: TTSProviderId;
+  providers: TTSProviderConfig[];
+}
+
 export interface EpisodeBrief {
   formula: string;
   goal: string;
@@ -39,6 +70,9 @@ export interface EpisodeBrief {
   tone: string;
   open_threads: string[];
   title_hint?: string | null;
+  tts_provider?: TTSProviderId | null;
+  voice_cast?: Record<string, string>;
+  single_narrator?: boolean;
 }
 
 export interface OutlineBeat {
@@ -104,6 +138,7 @@ export interface CriticReport {
 export interface CastMember {
   speaker: string;
   voice: string;
+  voice_label?: string;
   lines: number;
 }
 
@@ -112,6 +147,37 @@ export interface TTSInfo {
   segment_count: number;
   cast: CastMember[];
   voices: string[];
+  provider?: TTSProviderId;
+  provider_label?: string;
+  provider_env?: string;
+  provider_available?: boolean;
+  model?: string;
+  single_narrator?: boolean;
+  note?: string;
+}
+
+export type SFXKind = "one_shot" | "ambience";
+
+export interface SFXCueInfo {
+  id: string;
+  prompt: string;
+  kind: SFXKind;
+  start: number;
+  duration: number;
+  url: string;
+}
+
+export interface SFXInfo {
+  available: boolean;
+  model: string;
+  count: number;
+  take: number;
+  cues: SFXCueInfo[];
+  notes: string[];
+  attribution: string;
+  license: string;
+  plan_url: string;
+  manifest_url: string;
 }
 
 export interface EpisodeImage {
@@ -183,8 +249,10 @@ export interface EpisodeSummary {
   tts: TTSInfo | null;
   images: EpisodeImage[];
   audio_url: string | null;
+  narration_url: string | null;
   audio_duration: number | null;
   narration_available: boolean | null;
+  sfx: SFXInfo | null;
   video_url: string | null;
   cover_url: string | null;
   package: PackageInfo | null;
@@ -241,6 +309,9 @@ export interface EngineConfig {
   provider: string;
   model: string;
   tts_model: string;
+  tts_provider?: TTSProviderId;
+  sfx_model?: string;
+  sfx_sidecar?: string;
   image_model: string;
   video: string;
 }
@@ -248,6 +319,9 @@ export interface EngineConfig {
 export interface FeatureFlags {
   llm: boolean;
   tts: boolean;
+  tts_provider?: TTSProviderId;
+  sfx?: boolean;
+  sfx_model?: string;
   images: boolean;
   demo: boolean;
   model: string;
@@ -271,6 +345,7 @@ export interface StudioConfig {
   formulas: Formula[];
   tones: string[];
   lengths: number[];
+  tts: TTSConfig;
   voices: string[];
   api_url: string;
 }
@@ -488,6 +563,9 @@ export interface CreateEpisodeInput {
   tone: string;
   open_threads: string[];
   title_hint?: string | null;
+  tts_provider?: TTSProviderId | null;
+  voice_cast?: Record<string, string>;
+  single_narrator?: boolean;
 }
 
 export interface ResumeInput {

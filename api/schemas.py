@@ -14,6 +14,7 @@ GateAction = Literal[
     "regenerate",
     "regenerate_visuals",
     "regenerate_audio",
+    "regenerate_sound",
     "revise",
     "reject",
 ]
@@ -27,6 +28,15 @@ class CreateEpisodeRequest(BaseModel):
     tone: str = Field(default="Dark romantic suspense", min_length=2, max_length=120)
     open_threads: list[str] = Field(default_factory=list, max_length=8)
     title_hint: str | None = Field(default=None, max_length=120)
+    tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None
+    voice_cast: dict[str, str] = Field(
+        default_factory=dict,
+        description="Speaker/character id → provider voice id (including NARRATOR)",
+    )
+    single_narrator: bool = Field(
+        default=False,
+        description="One narrator performs every role, documentary-style.",
+    )
 
 
 class ConceptIdeasRequest(BaseModel):

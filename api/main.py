@@ -27,6 +27,7 @@ from graph.runtime import Runtime
 from memory.store import MemoryStore
 from tools.artifacts import ArtifactStore
 from tools.images import ImageTool
+from tools.sfx import SFXTool
 from tools.tts import TTSTool
 from tools.video import VideoTool
 
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store=store,
         artifacts=ArtifactStore(settings.episodes_dir),
         tts=TTSTool(settings),
+        sfx=SFXTool(settings),
         images=ImageTool(settings),
         video=VideoTool(settings),
     )

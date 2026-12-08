@@ -241,7 +241,7 @@ export default async function SeriesPage({ params }: { params: PageParams }) {
                       </div>
                       <span className="flex items-center gap-1 font-mono text-[0.44rem] uppercase tracking-[0.1em] text-amber/70">
                         <Mic2 className="size-2.5" />
-                        {character.voice}
+                        {character.voice.replaceAll("-", " ")}
                       </span>
                     </div>
                     <p className="pretty mt-2 line-clamp-2 text-[0.68rem] leading-relaxed text-muted">

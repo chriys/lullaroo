@@ -1,0 +1,629 @@
+"""Narration providers, cinematic voice catalogue, and performance direction.
+
+Two providers are supported:
+
+* **ElevenLabs** — expressive studio voices; ``eleven_v3`` accepts inline audio
+  tags such as ``[whispers]`` so a scene direction becomes a real performance.
+* **Google Cloud Chirp 3 HD** — 30 high-definition voices; emotion is shaped
+  through speaking rate and volume gain.  Chirp 3 HD rejects the ``pitch``
+  parameter outright (HTTP 400), so it is deliberately never sent.
+
+The character bible stores a *provider-neutral archetype* (``smoky-female``,
+``deep-male``…).  The episode brief stores the provider and the director's
+explicit voice picks, so the same cast can move between vendors without losing
+its casting intent.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from core.config import Settings
+from memory.models import TTS_PROVIDERS, VOICE_ARCHETYPES
+
+PROVIDER_IDS: tuple[str, ...] = TTS_PROVIDERS
+DEFAULT_PROVIDER = "elevenlabs"
+
+# Old OpenAI voice names appear in persisted bibles from earlier runs.  Map them
+# onto archetypes so existing series keep a sensible cast.
+LEGACY_VOICE_MAP = {
+    "alloy": "neutral",
+    "echo": "warm-male",
+    "fable": "crisp-male",
+    "onyx": "deep-male",
+    "nova": "bright-female",
+    "shimmer": "smoky-female",
+}
+
+
+@dataclass(frozen=True)
+class Voice:
+    id: str
+    name: str
+    descriptor: str
+    archetypes: tuple[str, ...] = ()
+    best_for: str = "character"
+    locale: str = "en-US"
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "descriptor": self.descriptor,
+            "label": f"{self.name} · {self.descriptor}",
+            "archetypes": list(self.archetypes),
+            "best_for": self.best_for,
+            "locale": self.locale,
+        }
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    label: str
+    short_label: str
+    description: str
+    env_var: str
+    docs_url: str
+    default_voice: str
+    voices: tuple[Voice, ...]
+    fallback_model: str | None = None
+
+
+ELEVENLABS_VOICES: tuple[Voice, ...] = (
+    Voice(
+        "JBFqnCBsd6RMkjVDRZzb",
+        "George",
+        "Warm British gravitas; wounded authority",
+        ("crisp-male", "warm-male"),
+        "both",
+    ),
+    Voice(
+        "21m00Tcm4TlvDq8ikWAM",
+        "Rachel",
+        "Close-mic American; composed, cinematic narrator",
+        ("neutral", "warm-female"),
+        "both",
+    ),
+    Voice(
+        "pNInz6obpgDQGcFmaJgB",
+        "Adam",
+        "Deep, grounded American baritone",
+        ("deep-male",),
+        "both",
+    ),
+    Voice(
+        "nPczCjzI2devNBz1zQrb",
+        "Brian",
+        "Resonant movie-trailer depth",
+        ("deep-male",),
+        "both",
+    ),
+    Voice(
+        "XB0fDUnXU5powFXDhCwa",
+        "Charlotte",
+        "Smoky, intimate screen-siren",
+        ("smoky-female",),
+    ),
+    Voice(
+        "EXAVITQu4vr4xnSDxMaL",
+        "Bella",
+        "Soft, vulnerable intimacy",
+        ("youthful-female", "warm-female"),
+    ),
+    Voice(
+        "ErXwobaYiN019PkySvjV",
+        "Antoni",
+        "Warm, magnetic leading man",
+        ("warm-male",),
+    ),
+    Voice(
+        "onwK4e9ZLuTAKqWW03F9",
+        "Daniel",
+        "Crisp British control; quiet menace",
+        ("crisp-male",),
+    ),
+    Voice(
+        "pFZP5JQG7iQjIQuC4Bku",
+        "Lily",
+        "Warm British naturalism; quick wit",
+        ("warm-female", "bright-female"),
+    ),
+    Voice(
+        "yoZ06aMxZJJ28mfd3POQ",
+        "Sam",
+        "Raspy, raw-edged; unpredictable",
+        ("gravel-male", "youthful-male"),
+    ),
+    Voice(
+        "N2lVS1w4EtoT3dr4eOWO",
+        "Callum",
+        "Intense, whispered danger",
+        ("gravel-male", "deep-male"),
+    ),
+    Voice(
+        "LcfcDJNUP1GQjkzn1xUU",
+        "Emily",
+        "Calm, expressive emotional precision",
+        ("warm-female",),
+    ),
+    Voice(
+        "cgSgspJ2msm6clMCkdW9",
+        "Jessica",
+        "Bright, playful, mercurial",
+        ("bright-female", "youthful-female"),
+    ),
+    Voice(
+        "Xb7hH8MSUJpSbSDYk0k2",
+        "Alice",
+        "Confident British cool; spy-thriller",
+        ("smoky-female", "neutral"),
+    ),
+    Voice(
+        "piTKgcLEGmPE4e6mEKli",
+        "Nicole",
+        "Whispered, conspiratorial",
+        ("smoky-female",),
+    ),
+    Voice(
+        "t0jbNlBVZ17f02VDIeMI",
+        "Jessie",
+        "Raspy, streetwise, hurt",
+        ("gravel-female",),
+    ),
+    Voice(
+        "AZnzlk1XvdvUeBnXmlld",
+        "Domi",
+        "Strong, defiant, driving",
+        ("bright-female", "gravel-female"),
+    ),
+    Voice(
+        "VR6AewLTigWG4xSOukaG",
+        "Arnold",
+        "Crisp, clinical authority",
+        ("crisp-male",),
+    ),
+    Voice(
+        "TxGEqnHWrfWFTfGW9XjX",
+        "Josh",
+        "Young, deep, searching",
+        ("youthful-male",),
+    ),
+    Voice(
+        "SAz9YHcvj6GT2YYXdXww",
+        "River",
+        "Neutral, grounded, androgynous",
+        ("neutral",),
+        "both",
+    ),
+)
+
+GOOGLE_VOICES: tuple[Voice, ...] = (
+    Voice("en-US-Chirp3-HD-Charon", "Charon", "Steady, informative; classic narrator", ("deep-male",), "both"),
+    Voice("en-US-Chirp3-HD-Alnilam", "Alnilam", "Firm, authoritative", ("deep-male",), "both"),
+    Voice("en-US-Chirp3-HD-Orus", "Orus", "Firm, commanding", ("deep-male",)),
+    Voice("en-US-Chirp3-HD-Achird", "Achird", "Friendly, disarming", ("warm-male",)),
+    Voice("en-US-Chirp3-HD-Puck", "Puck", "Upbeat, mischievous", ("warm-male", "youthful-male")),
+    Voice("en-US-Chirp3-HD-Umbriel", "Umbriel", "Easy-going, wry", ("warm-male",)),
+    Voice("en-US-Chirp3-HD-Zubenelgenubi", "Zubenelgenubi", "Casual, natural", ("youthful-male",)),
+    Voice("en-US-Chirp3-HD-Algenib", "Algenib", "Gravelly, weathered", ("gravel-male",)),
+    Voice("en-US-Chirp3-HD-Fenrir", "Fenrir", "Excitable, volatile", ("gravel-male", "youthful-male")),
+    Voice("en-US-Chirp3-HD-Algieba", "Algieba", "Smooth, confident", ("crisp-male",)),
+    Voice("en-US-Chirp3-HD-Iapetus", "Iapetus", "Clear, assured", ("crisp-male",)),
+    Voice("en-US-Chirp3-HD-Rasalgethi", "Rasalgethi", "Informative, precise", ("crisp-male",)),
+    Voice("en-US-Chirp3-HD-Sadaltager", "Sadaltager", "Knowledgeable, measured", ("crisp-male",)),
+    Voice("en-US-Chirp3-HD-Achernar", "Achernar", "Soft, intimate", ("warm-female",)),
+    Voice("en-US-Chirp3-HD-Callirrhoe", "Callirrhoe", "Easy-going, warm", ("warm-female",)),
+    Voice("en-US-Chirp3-HD-Sulafat", "Sulafat", "Warm, generous", ("warm-female",)),
+    Voice("en-US-Chirp3-HD-Vindemiatrix", "Vindemiatrix", "Gentle, tender", ("warm-female",)),
+    Voice("en-US-Chirp3-HD-Aoede", "Aoede", "Breezy, luminous", ("bright-female",), "both"),
+    Voice("en-US-Chirp3-HD-Autonoe", "Autonoe", "Bright, quick", ("bright-female",)),
+    Voice("en-US-Chirp3-HD-Laomedeia", "Laomedeia", "Upbeat, playful", ("bright-female",)),
+    Voice("en-US-Chirp3-HD-Sadachbia", "Sadachbia", "Lively, mischievous", ("youthful-male",)),
+    Voice("en-US-Chirp3-HD-Zephyr", "Zephyr", "Bright, ethereal", ("bright-female",), "both"),
+    Voice("en-US-Chirp3-HD-Despina", "Despina", "Smooth, intimate", ("smoky-female",)),
+    Voice("en-US-Chirp3-HD-Kore", "Kore", "Firm, magnetic", ("smoky-female",)),
+    Voice("en-US-Chirp3-HD-Pulcherrima", "Pulcherrima", "Forward, bold", ("smoky-female",)),
+    Voice("en-US-Chirp3-HD-Enceladus", "Enceladus", "Breathy, vulnerable", ("youthful-male",)),
+    Voice("en-US-Chirp3-HD-Erinome", "Erinome", "Clear, youthful", ("youthful-female",)),
+    Voice("en-US-Chirp3-HD-Leda", "Leda", "Youthful, bright", ("youthful-female",)),
+    Voice("en-US-Chirp3-HD-Gacrux", "Gacrux", "Mature, lived-in", ("gravel-female",)),
+    Voice("en-US-Chirp3-HD-Schedar", "Schedar", "Even, grounded", ("neutral",), "both"),
+)
+
+PROVIDERS: dict[str, Provider] = {
+    "elevenlabs": Provider(
+        id="elevenlabs",
+        label="ElevenLabs",
+        short_label="ElevenLabs",
+        description=(
+            "Studio-grade character acting with inline performance tags: whispers, "
+            "laughs, sighs and shifts in intensity land on the line."
+        ),
+        env_var="ELEVENLABS_API_KEY",
+        docs_url="https://elevenlabs.io/docs/api-reference/text-to-speech/convert",
+        default_voice="JBFqnCBsd6RMkjVDRZzb",  # George
+        voices=ELEVENLABS_VOICES,
+        fallback_model="eleven_multilingual_v2",
+    ),
+    "google_chirp3": Provider(
+        id="google_chirp3",
+        label="Google Cloud · Chirp 3 HD",
+        short_label="Chirp 3 HD",
+        description=(
+            "Thirty high-definition voices with fine rate and gain control. "
+            "Directions are translated into a physical performance."
+        ),
+        env_var="GOOGLE_TTS_API_KEY",
+        docs_url="https://cloud.google.com/text-to-speech/docs/chirp3-hd",
+        default_voice="en-US-Chirp3-HD-Charon",
+        voices=GOOGLE_VOICES,
+    ),
+}
+
+
+# ------------------------------------------------------------------ provider
+def normalize_provider(value: str | None, fallback: str = DEFAULT_PROVIDER) -> str:
+    candidate = (value or "").strip().lower()
+    if candidate in PROVIDERS:
+        return candidate
+    fallback = (fallback or DEFAULT_PROVIDER).strip().lower()
+    return fallback if fallback in PROVIDERS else DEFAULT_PROVIDER
+
+
+def provider_spec(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> Provider:
+    return PROVIDERS[normalize_provider(provider, fallback)]
+
+
+def provider_label(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> str:
+    return provider_spec(provider, fallback).label
+
+
+def provider_short_label(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> str:
+    return provider_spec(provider, fallback).short_label
+
+
+def provider_env(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> str:
+    return provider_spec(provider, fallback).env_var
+
+
+def provider_model(provider: str | None, settings: Settings | None = None) -> str:
+    spec = provider_spec(provider, getattr(settings, "tts_provider", DEFAULT_PROVIDER))
+    if spec.id == "elevenlabs":
+        return (settings.elevenlabs_model if settings else "") or "eleven_v3"
+    return "Chirp 3 HD"
+
+
+def provider_voice_ids(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> tuple[str, ...]:
+    return tuple(voice.id for voice in provider_spec(provider, fallback).voices)
+
+
+def provider_voices(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> tuple[Voice, ...]:
+    return provider_spec(provider, fallback).voices
+
+
+def voice_meta(provider: str | None, voice_id: str) -> Voice | None:
+    for voice in provider_voices(provider):
+        if voice.id == voice_id:
+            return voice
+    return None
+
+
+def is_valid_voice(provider: str | None, voice_id: str | None) -> bool:
+    return bool(voice_id) and voice_id in provider_voice_ids(provider)
+
+
+def voice_label(provider: str | None, voice_id: str) -> str:
+    voice = voice_meta(provider, voice_id)
+    return f"{voice.name} · {voice.descriptor}" if voice else voice_id
+
+
+def voice_name(provider: str | None, voice_id: str) -> str:
+    voice = voice_meta(provider, voice_id)
+    return voice.name if voice else voice_id
+
+
+# --------------------------------------------------------------------- cast
+def archetype_for(value: str | None) -> str:
+    cleaned = (value or "").strip().lower()
+    if cleaned in VOICE_ARCHETYPES:
+        return cleaned
+    if cleaned in LEGACY_VOICE_MAP:
+        return LEGACY_VOICE_MAP[cleaned]
+    return "neutral"
+
+
+def _pick_voice(provider: str, archetype: str, avoid: set[str]) -> str:
+    spec = provider_spec(provider)
+    matches = [voice for voice in spec.voices if archetype in voice.archetypes]
+    candidates = matches or list(spec.voices)
+    for candidate in candidates:
+        if candidate.id not in avoid:
+            return candidate.id
+    return candidates[0].id if candidates else spec.default_voice
+
+
+def default_narrator_voice(provider: str | None, fallback: str = DEFAULT_PROVIDER) -> str:
+    return provider_spec(provider, fallback).default_voice
+
+
+def narrator_voice(provider: str | None, requested: str | None = None) -> str:
+    if is_valid_voice(provider, requested):
+        return str(requested)
+    # A saved archetype can also be an explicit narrator request.
+    cleaned = (requested or "").strip().lower()
+    if cleaned in VOICE_ARCHETYPES and requested:
+        return _pick_voice(normalize_provider(provider), cleaned, set())
+    return default_narrator_voice(provider)
+
+
+def resolve_character_voice(provider: str | None, requested: str | None, *, avoid: set[str] | None = None) -> str:
+    if is_valid_voice(provider, requested):
+        return str(requested)
+    archetype = archetype_for(requested)
+    avoid = set(avoid or ())
+    avoid.add(default_narrator_voice(provider))
+    return _pick_voice(normalize_provider(provider), archetype, avoid)
+
+
+def resolve_cast(
+    provider: str | None,
+    characters: list[Any],
+    overrides: dict[str, str] | None = None,
+    *,
+    single_narrator: bool = False,
+) -> dict[str, str]:
+    """Name/id → provider voice id, honouring the director's explicit picks.
+
+    In single-narrator mode every role resolves to the narrator voice; the
+    speaker labels survive so the performance can shift register per character.
+    """
+    spec = provider_spec(provider)
+    raw = {
+        str(key).strip(): str(value).strip()
+        for key, value in (overrides or {}).items()
+        if str(value or "").strip()
+    }
+    narrator = narrator_voice(spec.id, raw.get("NARRATOR") or raw.get("narrator"))
+    if single_narrator:
+        shared: dict[str, str] = {"NARRATOR": narrator}
+        for character in characters:
+            name = str(getattr(character, "name", "") or "").strip()
+            character_id = str(getattr(character, "id", "") or "").strip()
+            if name:
+                shared[name.upper()] = narrator
+            if character_id:
+                shared[character_id] = narrator
+        for key in raw:
+            upper = key.upper()
+            if upper != "NARRATOR" and upper not in shared and key not in shared:
+                shared[upper] = narrator
+        return shared
+    mapping: dict[str, str] = {"NARRATOR": narrator}
+    used = {narrator}
+    for character in characters:
+        name = str(getattr(character, "name", "") or "").strip()
+        character_id = str(getattr(character, "id", "") or "").strip()
+        requested = (
+            raw.get(name.upper())
+            or raw.get(character_id)
+            or raw.get(character_id.upper())
+            or raw.get(name)
+            or getattr(character, "voice", "")
+        )
+        voice = resolve_character_voice(spec.id, requested, avoid=used)
+        if name:
+            mapping[name.upper()] = voice
+        if character_id:
+            mapping[character_id] = voice
+        used.add(voice)
+    for key, value in raw.items():
+        upper = key.upper()
+        if upper == "NARRATOR" or key in mapping or upper in mapping:
+            continue
+        if value in provider_voice_ids(spec.id):
+            mapping[upper] = value
+    return mapping
+
+
+def cast_public(provider: str, cast: dict[str, str]) -> dict[str, str]:
+    """Human-readable cast, for the episode summary."""
+    return {speaker: voice_label(provider, voice) for speaker, voice in cast.items()}
+
+
+# -------------------------------------------------------------- performance
+EMOTIONS = (
+    "furious",
+    "fearful",
+    "sorrowful",
+    "urgent",
+    "whispered",
+    "amused",
+    "tender",
+    "wistful",
+    "commanding",
+    "neutral",
+)
+
+_EMOTION_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "furious",
+        (
+            "furious",
+            "fury",
+            "rage",
+            "angry",
+            "anger",
+            "snap",
+            "snarl",
+            "venom",
+            "bitter",
+            "clipped",
+            "ice",
+            "savage",
+        ),
+    ),
+    (
+        "fearful",
+        (
+            "afraid",
+            "fear",
+            "terrified",
+            "panic",
+            "trembl",
+            "nervous",
+            "anxious",
+            "shaky",
+            "horrified",
+        ),
+    ),
+    (
+        "sorrowful",
+        ("grief", "griev", "sad", "cry", "tear", "mourn", "sorrow", "loss", "hollow"),
+    ),
+    (
+        "urgent",
+        ("urgent", "desperate", "breathless", "hurry", "rush", "frantic", "alarm", "run"),
+    ),
+    (
+        "whispered",
+        ("whisper", "hush", "barely audible", "under her breath", "under his breath", "murmur"),
+    ),
+    (
+        "amused",
+        ("amused", "wry", "laugh", "tease", "playful", "joke", "sardonic", "smile", "grin"),
+    ),
+    (
+        "tender",
+        ("tender", "soft", "gentle", "intimate", "love", "warm", "close", "protective"),
+    ),
+    (
+        "wistful",
+        ("wistful", "longing", "yearn", "remember", "memory", "faraway", "nostalg"),
+    ),
+    (
+        "commanding",
+        ("command", "authority", "firm", "demand", "threat", "controlled", "measured", "order"),
+    ),
+)
+
+
+def _first_cue(blob: str) -> tuple[int, str] | None:
+    matches: list[tuple[int, str]] = []
+    for emotion, cues in _EMOTION_CUES:
+        positions = [blob.find(cue) for cue in cues]
+        found = [position for position in positions if position >= 0]
+        if found:
+            matches.append((min(found), emotion))
+    return min(matches) if matches else None
+
+
+def emotion_for(direction: str, text: str = "") -> str:
+    """Turn a director's note into one of the performance emotions.
+
+    The earliest emotional cue wins, so "whispered, afraid" is a whisper rather
+    than a generic fear read.
+    """
+    match = _first_cue((direction or "").lower())
+    if match:
+        return match[1]
+    match = _first_cue((text or "")[:200].lower())
+    return match[1] if match else "neutral"
+
+
+_ELEVENLABS_TAGS = {
+    "furious": "[angry]",
+    "fearful": "[nervous]",
+    "sorrowful": "[sad]",
+    "whispered": "[whispers]",
+    "amused": "[chuckles]",
+    "wistful": "[sighs]",
+}
+
+_ELEVENLABS_SETTINGS = {
+    # stability / style: lower stability + higher style = more emotionally alive.
+    "neutral": (0.42, 0.58),
+    "tender": (0.5, 0.5),
+    "wistful": (0.48, 0.55),
+    "amused": (0.32, 0.72),
+    "urgent": (0.3, 0.72),
+    "fearful": (0.28, 0.76),
+    "furious": (0.25, 0.78),
+    "sorrowful": (0.45, 0.6),
+    "whispered": (0.55, 0.45),
+    "commanding": (0.38, 0.65),
+}
+
+
+def elevenlabs_performance(emotion: str) -> dict[str, Any]:
+    stability, style = _ELEVENLABS_SETTINGS.get(emotion, _ELEVENLABS_SETTINGS["neutral"])
+    return {
+        "stability": stability,
+        "similarity_boost": 0.8,
+        "style": style,
+        "use_speaker_boost": True,
+    }
+
+
+def elevenlabs_script(text: str, emotion: str, model: str) -> str:
+    """Add an inline acting tag when the selected model can perform it."""
+    if "v3" not in (model or "").lower():
+        return text
+    tag = _ELEVENLABS_TAGS.get(emotion)
+    if tag and not text.lstrip().startswith("["):
+        return f"{tag} {text}"
+    return text
+
+
+_GOOGLE_PERFORMANCE = {
+    # rate multiplier, volume gain (dB).  Chirp 3 HD has no pitch control:
+    # sending any non-zero ``pitch`` fails with INVALID_ARGUMENT, so the
+    # request carries rate and gain only.
+    "neutral": (1.0, 0.0),
+    "tender": (0.92, -1.0),
+    "wistful": (0.9, -1.5),
+    "amused": (1.05, 0.5),
+    "urgent": (1.18, 1.5),
+    "fearful": (1.12, 1.0),
+    "furious": (1.1, 2.5),
+    "sorrowful": (0.88, -1.5),
+    "whispered": (0.9, -4.0),
+    "commanding": (0.95, 2.0),
+}
+
+
+def google_audio_config(emotion: str, speed: float = 1.0) -> dict[str, Any]:
+    rate, volume = _GOOGLE_PERFORMANCE.get(emotion, _GOOGLE_PERFORMANCE["neutral"])
+    speaking_rate = max(0.25, min(4.0, speed * rate))
+    return {
+        "audioEncoding": "MP3",
+        "sampleRateHertz": 24000,
+        "speakingRate": round(speaking_rate, 3),
+        "volumeGainDb": volume,
+    }
+
+
+# --------------------------------------------------------------- public API
+def public_tts_config(settings: Settings) -> dict[str, Any]:
+    """The shape `/api/config` exposes to the casting UI."""
+    providers = []
+    for spec in PROVIDERS.values():
+        providers.append(
+            {
+                "id": spec.id,
+                "label": spec.label,
+                "short_label": spec.short_label,
+                "description": spec.description,
+                "env_var": spec.env_var,
+                "docs_url": spec.docs_url,
+                "model": provider_model(spec.id, settings),
+                "available": settings.tts_provider_available(spec.id),
+                "default_voice": spec.default_voice,
+                "voices": [voice.public() for voice in spec.voices],
+            }
+        )
+    return {
+        "default_provider": settings.resolved_tts_provider,
+        "providers": providers,
+    }

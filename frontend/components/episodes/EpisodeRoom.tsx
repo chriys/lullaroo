@@ -322,7 +322,13 @@ export function EpisodeRoom({ initial }: { initial: EpisodeSummary }) {
                 src={mediaUrl(episode.audio_url) ?? ""}
                 title="Episode audio"
                 subtitle={`${formatMinutes(episode.audio_duration)} · ${
-                  episode.narration_available === false ? "timed silence" : "OpenAI TTS"
+                  episode.narration_available === false
+                    ? episode.tts?.provider_available === false
+                      ? "timed silence"
+                      : "partial narration"
+                    : episode.sfx?.available
+                      ? `mix · ${episode.tts?.provider_label ?? "narration"}`
+                      : episode.tts?.provider_label ?? "narration"
                 }`}
                 durationHint={episode.audio_duration}
               />

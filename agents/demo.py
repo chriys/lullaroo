@@ -11,15 +11,20 @@ import hashlib
 
 from agents.tts_utils import (
     NARRATOR_NAMES,
-    NON_NARRATOR_VOICES,
     SPEAKER_RE,
     clean_spoken_text,
     normalize_tts_script,
     split_sentences,
 )
 from core.utils import word_count
+from core.voices import (
+    archetype_for,
+    default_narrator_voice,
+    resolve_cast,
+    resolve_character_voice,
+)
 from memory.models import (
-    TTS_VOICES,
+    VOICE_ARCHETYPES,
     Character,
     CharacterBible,
     ContinuityReport,
@@ -318,7 +323,7 @@ def _leads(characters: CharacterBible) -> tuple[Character, Character]:
             id=f"{only.id}-counterpart",
             name="Rowan Vale",
             role="co-lead",
-            voice="echo",
+            voice="warm-male",
             archetype="The one who stayed",
             visual_prompt="A guarded figure in a dark coat, half-lit in a doorway, cinematic 35mm",
         )
@@ -327,7 +332,7 @@ def _leads(characters: CharacterBible) -> tuple[Character, Character]:
         id="mara-voss",
         name="Mara Voss",
         role="lead",
-        voice="nova",
+        voice="smoky-female",
         archetype="The one who came back",
         visual_prompt="A weathered woman in a black coat on a fog-bound pier, cinematic 35mm",
     )
@@ -335,7 +340,7 @@ def _leads(characters: CharacterBible) -> tuple[Character, Character]:
         id="elias-thorne",
         name="Elias Thorne",
         role="co-lead",
-        voice="echo",
+        voice="crisp-male",
         archetype="The one who never left",
         visual_prompt="A composed man in a linen suit in a gothic doorway, cinematic 35mm",
     )
@@ -382,11 +387,16 @@ def demo_characters(
 ) -> CharacterBible:
     if current.characters:
         bible = current.model_copy(deep=True)
+        character_archetypes = tuple(
+            archetype for archetype in VOICE_ARCHETYPES if archetype != "neutral"
+        )
         for character in bible.characters:
-            if character.voice not in TTS_VOICES or character.voice == "onyx":
-                character.voice = NON_NARRATOR_VOICES[
-                    _hash_index(character.id, len(NON_NARRATOR_VOICES))
+            voice = archetype_for(character.voice)
+            if voice == "neutral" or voice not in VOICE_ARCHETYPES:
+                voice = character_archetypes[
+                    _hash_index(character.id, len(character_archetypes))
                 ]
+            character.voice = voice
         return bible
     first, second = _leads(current)
     return CharacterBible(
@@ -632,9 +642,29 @@ def demo_critic(script: str, target_words: int) -> CriticReport:
 
 
 # ------------------------------------------------------------------ tts cast
-def demo_tts_script(script: str, title: str, characters: CharacterBible) -> TTSScript:
-    voice_by_name = {character.name.upper(): character.voice for character in characters.characters}
-    characters_sorted = [character.name.upper() for character in characters.characters]
+def demo_tts_script(
+    script: str,
+    title: str,
+    characters: CharacterBible,
+    *,
+    provider: str = "elevenlabs",
+    voice_map: dict[str, str] | None = None,
+    narrator_voice: str | None = None,
+    single_narrator: bool = False,
+) -> TTSScript:
+    cast = dict(voice_map or {})
+    if not cast:
+        cast = resolve_cast(
+            provider,
+            list(characters.characters),
+            {},
+            single_narrator=single_narrator,
+        )
+    narrator = narrator_voice or cast.get("NARRATOR") or default_narrator_voice(provider)
+    voice_by_name = {
+        character.name.upper(): cast.get(character.name.upper()) or cast.get(character.id)
+        for character in characters.characters
+    }
     segments: list[TTSSegment] = []
     pending_direction = ""
     scene_break = False
@@ -646,15 +676,13 @@ def demo_tts_script(script: str, title: str, characters: CharacterBible) -> TTSS
         upper = speaker.upper()
         if upper in NARRATOR_NAMES:
             resolved = "NARRATOR"
-            voice = "onyx"
+            voice = narrator
+        elif single_narrator:
+            resolved = upper
+            voice = narrator
         else:
             resolved = upper
-            voice = voice_by_name.get(upper)
-            if voice not in NON_NARRATOR_VOICES:
-                index = _hash_index(upper, len(NON_NARRATOR_VOICES))
-                if characters_sorted:
-                    index = characters_sorted.index(upper) if upper in characters_sorted else index
-                voice = NON_NARRATOR_VOICES[index % len(NON_NARRATOR_VOICES)]
+            voice = voice_by_name.get(upper) or resolve_character_voice(provider, "neutral")
         for chunk in split_sentences(cleaned, 700):
             segments.append(
                 TTSSegment(
@@ -677,7 +705,12 @@ def demo_tts_script(script: str, title: str, characters: CharacterBible) -> TTSS
             scene_break = True
             continue
         if line.startswith("(") and line.endswith(")"):
-            pending_direction = line[1:-1][:120]
+            parenthetical = line[1:-1].strip()
+            if parenthetical.lower().startswith("sfx:"):
+                # Sound cues are rendered by the sound-design pass, not performed.
+                pending_direction = ""
+            else:
+                pending_direction = parenthetical[:120]
             continue
         match = SPEAKER_RE.match(line)
         if match:
@@ -691,7 +724,13 @@ def demo_tts_script(script: str, title: str, characters: CharacterBible) -> TTSS
 
     if not segments:
         add("NARRATOR", title)
-    return normalize_tts_script(TTSScript(title=title, segments=segments), characters)
+    return normalize_tts_script(
+        TTSScript(title=title, segments=segments),
+        characters,
+        provider=provider,
+        voice_map=cast,
+        single_narrator=single_narrator,
+    )
 
 
 # ------------------------------------------------------------------ visuals

@@ -2,8 +2,8 @@
 
 Everything tunable lives here and can be overridden with environment
 variables or a `.env` file at the project root.  The defaults are chosen for
-cheap daily production: DeepSeek for text, OpenAI ``tts-1`` for narration and
-Flux.1 Schnell for stills.
+cheap daily production: DeepSeek for text, ElevenLabs for cinematic narration
+(Google Cloud Chirp 3 HD is the second provider) and Flux.1 Schnell for stills.
 """
 
 from __future__ import annotations
@@ -50,10 +50,43 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1-mini"
 
     # ------------------------------------------------------------------ TTS
-    tts_model: str = "tts-1"
-    tts_default_voice: str = "onyx"
+    # The director can override the provider per episode; this is the default.
+    tts_provider: Literal["elevenlabs", "google_chirp3"] = "elevenlabs"
     tts_speed: float = 1.0
     tts_max_chars: int = 3500
+
+    elevenlabs_api_key: str | None = None
+    elevenlabs_model: str = "eleven_v3"
+    elevenlabs_base_url: str = "https://api.elevenlabs.io/v1"
+    elevenlabs_output_format: str = "mp3_44100_128"
+
+    google_tts_api_key: str | None = None
+    google_tts_base_url: str = "https://texttospeech.googleapis.com/v1"
+    google_tts_language_code: str = "en-US"
+
+    # ------------------------------------------------------------------ SFX
+    # Self-hosted Stable Audio 3 sidecar.  Disabled by default so a fresh
+    # checkout keeps the narration-only production line.
+    sfx_enabled: bool = False
+    sfx_sidecar_url: str = "http://127.0.0.1:8765"
+    sfx_model: str = "small-sfx"
+    sfx_timeout_seconds: float = 300.0
+    sfx_health_ttl_seconds: float = 30.0
+    sfx_max_one_shots: int = 12
+    sfx_max_ambience_beds: int = 3
+    sfx_ambience_seconds: int = 24
+    sfx_one_shot_max_seconds: float = 12.0
+    sfx_prompt_max_chars: int = 400
+    sfx_gain_one_shot_db: float = -7.0
+    sfx_gain_ambience_db: float = -26.0
+    sfx_mix_loudness_lufs: float = -16.0
+    sfx_mix_true_peak_db: float = -1.5
+    sfx_mix_bitrate: str = "192k"
+    sfx_package_assets: bool = False
+    sfx_steps: int = 8
+    sfx_cfg_scale: float = 1.0
+    sfx_api_token: str = ""
+    sfx_cache_max_bytes: int = 2_000_000_000
 
     # --------------------------------------------------------------- images
     fal_key: str | None = None
@@ -100,6 +133,10 @@ class Settings(BaseSettings):
         return self.resolved_data_dir / "bibles"
 
     @property
+    def sfx_cache_dir(self) -> Path:
+        return self.resolved_data_dir / "sfx_cache"
+
+    @property
     def db_path(self) -> Path:
         return self.resolved_data_dir / "lullaroo.db"
 
@@ -112,7 +149,12 @@ class Settings(BaseSettings):
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
     def ensure_dirs(self) -> None:
-        for path in (self.resolved_data_dir, self.episodes_dir, self.bibles_dir):
+        for path in (
+            self.resolved_data_dir,
+            self.episodes_dir,
+            self.bibles_dir,
+            self.sfx_cache_dir,
+        ):
             path.mkdir(parents=True, exist_ok=True)
 
     # ----------------------------------------------------------- LLM config
@@ -152,9 +194,41 @@ class Settings(BaseSettings):
             return False
         return not bool(self.llm_key)
 
+    # ------------------------------------------------------------------- TTS
+    def tts_provider_available(self, provider: str) -> bool:
+        if provider == "elevenlabs":
+            return bool(self.elevenlabs_api_key)
+        if provider == "google_chirp3":
+            return bool(self.google_tts_api_key)
+        return False
+
+    @property
+    def resolved_tts_provider(self) -> str:
+        """Prefer the configured default, but use whichever provider has a key."""
+        if self.tts_provider_available(self.tts_provider):
+            return self.tts_provider
+        for provider in ("elevenlabs", "google_chirp3"):
+            if self.tts_provider_available(provider):
+                return provider
+        return self.tts_provider
+
     @property
     def tts_available(self) -> bool:
-        return bool(self.openai_api_key)
+        return any(
+            self.tts_provider_available(provider)
+            for provider in ("elevenlabs", "google_chirp3")
+        )
+
+    @property
+    def sfx_available(self) -> bool:
+        return bool(self.sfx_enabled and self.sfx_sidecar_url.strip())
+
+    @property
+    def tts_model(self) -> str:
+        """Human-facing model label for the active provider (API/manifest)."""
+        if self.resolved_tts_provider == "elevenlabs":
+            return self.elevenlabs_model
+        return "Chirp 3 HD"
 
     @property
     def images_available(self) -> bool:
@@ -168,6 +242,9 @@ class Settings(BaseSettings):
         return {
             "llm": not self.is_demo,
             "tts": self.tts_available,
+            "tts_provider": self.resolved_tts_provider,
+            "sfx": self.sfx_available,
+            "sfx_model": self.sfx_model,
             "images": self.images_available,
             "demo": self.is_demo,
             "model": self.llm_name,

@@ -24,6 +24,7 @@ import aiosqlite
 from core.config import ROOT, Settings
 from core.logging import get_logger
 from core.utils import now_iso, slugify
+from core.voices import archetype_for
 from memory.models import CharacterBible, SeriesBible
 
 logger = get_logger("lullaroo.memory")
@@ -431,7 +432,11 @@ class MemoryStore:
         ).fetchone()
         if not row:
             return CharacterBible()
-        return CharacterBible.model_validate(json.loads(row["data"]))
+        bible = CharacterBible.model_validate(json.loads(row["data"]))
+        # Bibles written before the provider split stored OpenAI voice names.
+        for character in bible.characters:
+            character.voice = archetype_for(character.voice)
+        return bible
 
     async def save_character_bible(
         self, series_id: str, bible: CharacterBible

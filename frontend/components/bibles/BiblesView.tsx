@@ -680,7 +680,7 @@ function CharacterCard({
               {character.name}
             </h3>
             <Badge tone="gold" dot={false}>
-              {character.voice}
+              {character.voice.replaceAll("-", " ")}
             </Badge>
           </div>
           <p className="mt-0.5 font-mono text-[0.48rem] uppercase tracking-[0.12em] text-faint">

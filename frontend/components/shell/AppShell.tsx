@@ -51,7 +51,10 @@ export function AppShell({
                 Written for the ear · Lullaroo studio
               </span>
               <span className="font-mono text-[0.52rem] uppercase tracking-[0.2em] text-faint/40">
-                LangGraph · DeepSeek · OpenAI TTS · Flux
+                LangGraph · DeepSeek · ElevenLabs / Chirp 3 HD · Stable Audio 3 · Flux
+              </span>
+              <span className="font-mono text-[0.52rem] uppercase tracking-[0.2em] text-faint/30">
+                Powered by Stability AI
               </span>
             </div>
           </footer>

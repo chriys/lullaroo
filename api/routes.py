@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,10 +30,15 @@ from api.schemas import (
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
 from core.utils import now_iso, slugify
+from core.voices import (
+    is_valid_voice,
+    provider_label,
+    provider_voice_ids,
+    public_tts_config,
+)
 from graph.runner import TERMINAL_STATUSES, RunConflict
 from graph.state import EpisodeState
 from memory.models import (
-    TTS_VOICES,
     CharacterBible,
     EpisodeBrief,
     SeriesBible,
@@ -55,6 +61,9 @@ ARTIFACTS: dict[str, tuple[str, str, str, bool]] = {
     "outline-review": ("outline_review.json", "application/json", ".json", False),
     "scene-plan": ("scene_plan.json", "application/json", ".json", False),
     "audio": ("audio/episode.mp3", "audio/mpeg", ".mp3", False),
+    "narration": ("audio/narration.mp3", "audio/mpeg", ".mp3", False),
+    "sfx-plan": ("audio/sfx/plan.json", "application/json", ".json", False),
+    "sfx-manifest": ("audio/sfx/manifest.json", "application/json", ".json", False),
     "video": ("video/episode.mp4", "video/mp4", ".mp4", False),
     "package": ("package/episode.zip", "application/zip", ".zip", True),
     "manifest": ("package/manifest.json", "application/json", ".json", False),
@@ -157,6 +166,9 @@ async def config(request: Request) -> dict[str, Any]:
             "provider": settings.llm_provider,
             "model": settings.llm_name,
             "tts_model": settings.tts_model,
+            "tts_provider": settings.resolved_tts_provider,
+            "sfx_model": settings.sfx_model,
+            "sfx_sidecar": settings.sfx_sidecar_url if settings.sfx_available else "",
             "image_model": settings.image_model,
             "video": f"{settings.video_width}x{settings.video_height}@{settings.video_fps}",
         },
@@ -172,7 +184,8 @@ async def config(request: Request) -> dict[str, Any]:
         "formulas": FORMULAS,
         "tones": TONE_PRESETS,
         "lengths": LENGTH_OPTIONS,
-        "voices": list(TTS_VOICES),
+        "tts": public_tts_config(settings),
+        "voices": list(provider_voice_ids(settings.resolved_tts_provider)),
         "api_url": "/api",
     }
 
@@ -348,6 +361,26 @@ async def list_episodes(
     }
 
 
+def _clean_voice_cast(provider: str, voice_cast: dict[str, str]) -> dict[str, str]:
+    if len(voice_cast) > 64:
+        raise HTTPException(status_code=400, detail="Too many voice selections")
+    cleaned: dict[str, str] = {}
+    for key, value in voice_cast.items():
+        speaker = (key or "").strip()
+        voice = (value or "").strip()
+        if not speaker or not voice:
+            continue
+        if len(speaker) > 80 or len(voice) > 120:
+            raise HTTPException(status_code=400, detail="Voice selection is too long")
+        if not is_valid_voice(provider, voice):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Voice '{voice}' is not available on {provider_label(provider)}",
+            )
+        cleaned[speaker[:80]] = voice
+    return cleaned
+
+
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
     runtime = _runtime(request)
@@ -356,6 +389,8 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
     series_record = await _require_series(request, series_id)
     series_id = series_record["id"]
     series_bible = await runtime.store.get_series_bible(series_id)
+    provider = body.tts_provider or runtime.settings.resolved_tts_provider
+    voice_cast = _clean_voice_cast(provider, body.voice_cast)
     brief = EpisodeBrief(
         formula=body.formula.strip(),
         goal=body.goal.strip(),
@@ -363,6 +398,9 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         tone=body.tone.strip(),
         open_threads=[thread.strip() for thread in body.open_threads if thread.strip()],
         title_hint=(body.title_hint or "").strip() or None,
+        tts_provider=provider,
+        voice_cast=voice_cast,
+        single_narrator=body.single_narrator,
     )
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"
@@ -529,7 +567,11 @@ async def download_artifact(
     if spec is None:
         raise HTTPException(status_code=404, detail="Unknown artifact")
     relative, media_type, suffix, always_download = spec
-    path = _runtime(request).artifacts.resolve(episode_id, relative)
+    runtime = _runtime(request)
+    path = runtime.artifacts.resolve(episode_id, relative)
+    if artifact == "audio" and not path.is_file():
+        # Older/partial runs may only have the narration master.
+        path = runtime.artifacts.resolve(episode_id, "audio/narration.mp3")
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Artifact is not ready yet")
     filename = None
@@ -537,6 +579,17 @@ async def download_artifact(
         base = slugify(row.get("outline_title") or row.get("title") or episode_id) or episode_id
         filename = f"{base}{suffix}"
     return FileResponse(path, media_type=media_type, filename=filename)
+
+
+@router.get("/episodes/{episode_id}/sfx/{name}")
+async def get_sfx(request: Request, episode_id: str, name: str) -> FileResponse:
+    await _require_episode(request, episode_id)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}\.wav", name):
+        raise HTTPException(status_code=404, detail="SFX cue not found")
+    path = _runtime(request).artifacts.resolve(episode_id, f"audio/sfx/{name}")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="SFX cue not found")
+    return FileResponse(path, media_type="audio/wav")
 
 
 @router.get("/episodes/{episode_id}/images/{name}")
@@ -615,6 +668,9 @@ async def episode_links(request: Request, episode_id: str) -> dict[str, Any]:
         "script": artifact_url(episode_id, "script"),
         "polished_script": artifact_url(episode_id, "polished-script"),
         "audio": artifact_url(episode_id, "audio"),
+        "narration": artifact_url(episode_id, "narration"),
+        "sfx_plan": artifact_url(episode_id, "sfx-plan"),
+        "sfx_manifest": artifact_url(episode_id, "sfx-manifest"),
         "video": artifact_url(episode_id, "video"),
         "package": artifact_url(episode_id, "package"),
     }

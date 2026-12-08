@@ -150,13 +150,16 @@ class LLMGateway:
         json_mode: bool,
     ) -> str:
         client = self._client_or_raise()
-        chat = client.bind(
-            temperature=(
+        bind_kwargs: dict[str, Any] = {
+            "temperature": (
                 self.settings.llm_temperature if temperature is None else temperature
-            ),
-            max_tokens=max_tokens,
-            response_format={"type": "json_object"} if json_mode else None,
-        )
+            )
+        }
+        if max_tokens is not None:
+            bind_kwargs["max_tokens"] = max_tokens
+        if json_mode:
+            bind_kwargs["response_format"] = {"type": "json_object"}
+        chat = client.bind(**bind_kwargs)
         started = time.perf_counter()
         logger.info("agent=%s model=%s start", node, self.settings.llm_name)
         response = await chat.ainvoke(

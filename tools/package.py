@@ -20,6 +20,11 @@ INCLUDE = [
     "critic.json",
     "continuity.json",
     "audio/episode.mp3",
+    "audio/narration.mp3",
+    "audio/timings.json",
+    "audio/sfx/plan.json",
+    "audio/sfx/manifest.json",
+    "NOTICE.txt",
     "video/episode.mp4",
 ]
 
@@ -30,6 +35,7 @@ def build_package(
     *,
     episode_dir: Path,
     manifest: EpisodeManifest,
+    include_sfx_assets: bool = False,
 ) -> dict:
     package_dir = episode_dir / "package"
     bibles_dir = package_dir / "bibles"
@@ -40,6 +46,9 @@ def build_package(
         path = episode_dir / relative
         if path.is_file():
             files.append(path)
+    if include_sfx_assets:
+        for wav in sorted((episode_dir / "audio" / "sfx").glob("*.wav")):
+            files.append(wav)
     for image in sorted((episode_dir / "images").glob("*.jpg")):
         files.append(image)
     for bible in sorted(bibles_dir.glob("*.json")):

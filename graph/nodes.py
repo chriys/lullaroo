@@ -25,8 +25,10 @@ from agents import (
     style_voice_adapter,
 )
 from agents.base import AgentContext
+from agents.tts_utils import cast_voice_map
 from core.logging import get_logger
 from core.utils import now_iso, word_count
+from core.voices import normalize_provider, provider_label
 from graph.runtime import Runtime
 from graph.state import EpisodeState
 from memory.models import (
@@ -38,10 +40,13 @@ from memory.models import (
     Outline,
     OutlineReview,
     SeriesBible,
+    SFXManifest,
     TTSScript,
 )
 from tools.images import SceneImage, create_title_card
+from tools.mixer import mix_episode
 from tools.package import build_package
+from tools.sfx_plan import build_plan
 
 logger = get_logger("lullaroo.graph")
 
@@ -551,25 +556,46 @@ async def script_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ production
 async def voice(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
+    brief = _brief(state)
+    characters = _characters(state)
+    provider = normalize_provider(
+        brief.tts_provider or rt.settings.resolved_tts_provider,
+        rt.settings.resolved_tts_provider,
+    )
+    single_narrator = bool(brief.single_narrator)
+    voice_map = cast_voice_map(
+        provider,
+        characters,
+        brief.voice_cast,
+        single_narrator=single_narrator,
+    )
     tts = await style_voice_adapter.run(
         _agent_ctx(rt),
-        brief=_brief(state),
+        brief=brief,
         series=_series(state),
-        characters=_characters(state),
+        characters=characters,
         script=state.get("polished_script", ""),
         delivery_notes=state.get("media_feedback", ""),
+        provider=provider,
+        voice_map=voice_map,
+        narrator_voice=voice_map.get("NARRATOR"),
+        single_narrator=single_narrator,
     )
     rt.artifacts.write_json(_episode_id(state), "tts_script.json", tts.model_dump())
     minutes = sum(len(segment.text.split()) for segment in tts.segments) / 150
     return {
         "tts_script": tts.model_dump(),
+        "tts_provider": provider,
+        "voice_cast": voice_map,
         "media_feedback": "",
         "status": "running",
         "stage": "audio",
         "logs": [
             log(
                 "style_voice_adapter",
-                f"Voice script ready · {len(tts.segments)} segments · ~{minutes:.1f} min spoken",
+                f"Voice script ready on {provider_label(provider)} · "
+                f"{len(tts.segments)} segments · ~{minutes:.1f} min spoken"
+                + (" · single narrator" if single_narrator else ""),
             )
         ],
     }
@@ -582,30 +608,229 @@ async def production(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         title=state.get("title", "Episode"),
         segments=tts.segments,
         episode_dir=episode_dir,
+        provider=state.get("tts_provider"),
+        single_narrator=bool(_brief(state).single_narrator),
     )
     audio_relative = rt.artifacts.relative(_episode_id(state), result.audio_path)
+    narration_source = result.narration_path or result.audio_path
+    narration_relative = rt.artifacts.relative(_episode_id(state), narration_source)
     rt.artifacts.write_json(
         _episode_id(state), "audio/timings.json", result.segments
     )
     notes = [result.note] if result.note else []
     message = (
-        f"Narration rendered · {result.duration / 60:.1f} min · "
-        f"{len(result.segments)} timed segments"
+        f"Narration rendered on {provider_label(result.provider)} · "
+        f"{result.duration / 60:.1f} min · {len(result.segments)} timed segments"
         + (" · " + result.note if result.note else "")
     )
     return {
         "audio_path": audio_relative,
+        "narration_path": narration_relative,
         "audio_duration": result.duration,
         "tts_segments": result.segments,
+        "tts_provider": result.provider,
+        "tts_model": result.model,
         "narration_available": result.narration,
+        "narration_note": result.note,
         "media_notes": notes,
         "status": "running",
-        "stage": "animation",
+        "stage": "sound_design",
         "logs": [
             log(
                 "production_adapter",
                 message,
                 "warn" if result.note else "info",
+            )
+        ],
+    }
+
+
+async def sound_design(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
+    """Plan, generate and mix SFX under the narration.
+
+    Missing sidecar or failed cues never fail the episode: the narration master
+    stays in ``audio/episode.mp3`` and the manifest records what was skipped.
+    """
+    episode_id = _episode_id(state)
+    episode_dir = rt.artifacts.episode_dir(episode_id)
+    brief = _brief(state)
+    series = _series(state)
+    take = int(state.get("sfx_take") or 0)
+    narration_relative = state.get("narration_path") or state.get("audio_path") or ""
+    audio_relative = state.get("audio_path") or narration_relative
+    notes: list[str] = []
+
+    plan = build_plan(
+        state.get("polished_script") or state.get("script") or "",
+        state.get("tts_segments") or [],
+        series_voice_signature=series.voice_signature,
+        genre=series.genre or brief.formula,
+        tone=brief.tone or series.tone,
+        model=rt.settings.sfx_model,
+        max_one_shots=rt.settings.sfx_max_one_shots,
+        max_ambience_beds=rt.settings.sfx_max_ambience_beds,
+        ambience_seconds=rt.settings.sfx_ambience_seconds,
+        one_shot_max_seconds=rt.settings.sfx_one_shot_max_seconds,
+        gain_one_shot_db=rt.settings.sfx_gain_one_shot_db,
+        gain_ambience_db=rt.settings.sfx_gain_ambience_db,
+        prompt_max_chars=rt.settings.sfx_prompt_max_chars,
+        feedback=state.get("sfx_feedback") or "",
+        take=take,
+    )
+    rt.artifacts.write_json(episode_id, "audio/sfx/plan.json", plan.model_dump())
+    notes.extend(plan.notes)
+
+    manifest = SFXManifest(
+        available=False,
+        model=rt.settings.sfx_model,
+        generated_at=now_iso(),
+        mix_path=audio_relative,
+        narration_path=narration_relative,
+        loudness_lufs=rt.settings.sfx_mix_loudness_lufs,
+        notes=notes,
+    )
+
+    if not rt.settings.sfx_available:
+        notes.append("SFX sidecar is disabled; the narration master was kept.")
+        manifest.notes = notes
+        rt.artifacts.write_json(
+            episode_id, "audio/sfx/manifest.json", manifest.model_dump()
+        )
+        return {
+            "sfx_plan": plan.model_dump(),
+            "sfx_cues": [cue.model_dump() for cue in plan.cues],
+            "sfx_assets": [],
+            "sfx_manifest": manifest.model_dump(),
+            "sfx_available": False,
+            "audio_mix_path": "",
+            "media_notes": [],
+            "status": "running",
+            "stage": "animation",
+            "logs": [
+                log(
+                    "sound_design",
+                    f"{len(plan.cues)} cue(s) planned · SFX sidecar disabled",
+                    "warn" if plan.cues else "info",
+                )
+            ],
+        }
+
+    if not plan.cues:
+        manifest.notes = notes
+        rt.artifacts.write_json(
+            episode_id, "audio/sfx/manifest.json", manifest.model_dump()
+        )
+        return {
+            "sfx_plan": plan.model_dump(),
+            "sfx_cues": [],
+            "sfx_assets": [],
+            "sfx_manifest": manifest.model_dump(),
+            "sfx_available": False,
+            "audio_mix_path": "",
+            "media_notes": [],
+            "status": "running",
+            "stage": "animation",
+            "logs": [log("sound_design", "No SFX cues were planned")],
+        }
+
+    batch = await rt.sfx.generate_many(plan.cues, episode_dir)
+    notes.extend(batch.notes)
+    if not narration_relative:
+        notes.append("No narration track was available; SFX was not mixed.")
+        manifest.notes = notes
+        rt.artifacts.write_json(
+            episode_id, "audio/sfx/manifest.json", manifest.model_dump()
+        )
+        return {
+            "sfx_plan": plan.model_dump(),
+            "sfx_cues": [cue.model_dump() for cue in plan.cues],
+            "sfx_assets": [],
+            "sfx_manifest": manifest.model_dump(),
+            "sfx_available": False,
+            "audio_mix_path": "",
+            "media_notes": notes,
+            "status": "running",
+            "stage": "animation",
+            "logs": [log("sound_design", "SFX planned but no narration exists", "warn")],
+        }
+
+    narration_absolute = rt.artifacts.resolve(episode_id, narration_relative)
+    final_path = episode_dir / "audio" / "episode.mp3"
+    temp_path = episode_dir / "audio" / ".episode-mix.tmp.mp3"
+    mix_relative = audio_relative
+    mixed_duration = float(state.get("audio_duration") or 0.0)
+    mixed_count = 0
+    try:
+        mixed = await mix_episode(
+            narration_path=narration_absolute,
+            cues=plan.cues,
+            assets=batch.assets,
+            out_path=temp_path,
+            episode_dir=episode_dir,
+            loudness_lufs=rt.settings.sfx_mix_loudness_lufs,
+            true_peak_db=rt.settings.sfx_mix_true_peak_db,
+            bitrate=rt.settings.sfx_mix_bitrate,
+        )
+        temp_path.replace(final_path)
+        mix_relative = rt.artifacts.relative(episode_id, final_path)
+        mixed_duration = mixed.duration
+        mixed_count = mixed.cue_count
+    except Exception as exc:  # noqa: BLE001 - a bad mix must not kill the episode
+        logger.exception("SFX mix failed for %s", episode_id)
+        temp_path.unlink(missing_ok=True)
+        notes.append(f"SFX mix failed; the narration master was kept ({exc}).")
+
+    available = bool(batch.assets) and mixed_count > 0
+    if not available:
+        notes.append("No SFX assets were mixed; the narration master was kept.")
+        mix_relative = audio_relative
+
+    manifest = SFXManifest(
+        available=available,
+        model=rt.settings.sfx_model,
+        generated_at=now_iso(),
+        mix_path=mix_relative,
+        narration_path=narration_relative,
+        loudness_lufs=rt.settings.sfx_mix_loudness_lufs,
+        assets=batch.assets,
+        skipped=batch.skipped,
+        notes=notes,
+    )
+    rt.artifacts.write_json(
+        episode_id, "audio/sfx/manifest.json", manifest.model_dump()
+    )
+    if available:
+        rt.artifacts.write_text(
+            episode_id,
+            "NOTICE.txt",
+            "This episode uses Stable Audio 3, licensed under the Stability AI "
+            "Community License. Copyright © Stability AI Ltd. All Rights Reserved.\n"
+            "Powered by Stability AI. License: https://stability.ai/license\n",
+        )
+    message = (
+        f"Sound design · {len(batch.assets)}/{len(plan.cues)} cue(s) · "
+        f"mix {mixed_duration / 60:.1f} min"
+    )
+    if batch.skipped:
+        message += f" · {len(batch.skipped)} skipped"
+    return {
+        "sfx_plan": plan.model_dump(),
+        "sfx_cues": [cue.model_dump() for cue in plan.cues],
+        "sfx_assets": [asset.model_dump() for asset in batch.assets],
+        "sfx_manifest": manifest.model_dump(),
+        "sfx_available": available,
+        "audio_path": mix_relative,
+        "audio_mix_path": mix_relative,
+        "audio_duration": mixed_duration,
+        "sfx_feedback": "",
+        "media_notes": notes,
+        "status": "running",
+        "stage": "animation",
+        "logs": [
+            log(
+                "sound_design",
+                message,
+                "warn" if batch.skipped else "info",
             )
         ],
     }
@@ -725,8 +950,18 @@ async def media_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
             f"{float(state.get('audio_duration', 0)) / 60:.1f} min audio · "
             f"{len(state.get('images') or [])} frames"
         ),
-        "note": "Listen once. Approve, cut new visuals, rebuild the audio, or revise the script.",
-        "actions": ["approve", "regenerate_visuals", "regenerate_audio", "revise", "reject"],
+        "note": (
+            "Listen once. Approve, cut new visuals, rebuild the narration, "
+            "regenerate sound, or revise the script."
+        ),
+        "actions": [
+            "approve",
+            "regenerate_visuals",
+            "regenerate_audio",
+            "regenerate_sound",
+            "revise",
+            "reject",
+        ],
     }
     decision = _decision(interrupt(payload))
     action = decision.get("action") or "approve"
@@ -748,6 +983,11 @@ async def media_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         updates["media_feedback"] = notes
         updates["stage"] = "voice"
         messages.append(log("media_gate", "Narration queued for regeneration", "human"))
+    elif action == "regenerate_sound":
+        updates["sfx_feedback"] = notes
+        updates["sfx_take"] = int(state.get("sfx_take") or 0) + 1
+        updates["stage"] = "sound_design"
+        messages.append(log("media_gate", "Sound design queued for a new pass", "human"))
     elif action == "revise":
         updates["script_feedback"] = notes or DEFAULT_REGEN_SCRIPT
         updates["script_iteration"] = 0
@@ -759,7 +999,12 @@ async def media_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         messages.append(log("media_gate", "Episode rejected at media gate", "human"))
     else:
         messages.append(log("media_gate", "Audio and picture approved", "human"))
-    if notes and action in {"approve", "regenerate_visuals", "regenerate_audio"}:
+    if notes and action in {
+        "approve",
+        "regenerate_visuals",
+        "regenerate_audio",
+        "regenerate_sound",
+    }:
         messages.append(log("media_gate", f"Director's note: {notes}", "human"))
     updates["logs"] = messages
     return updates
@@ -790,14 +1035,42 @@ async def packager(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         word_count=int(state.get("word_count", 0)),
         engine={
             "llm": rt.settings.llm_name if not rt.settings.is_demo else "demo",
-            "tts": rt.settings.tts_model if rt.settings.tts_available else "timed-silence",
+            "tts": (
+                f"{state.get('tts_provider') or rt.settings.resolved_tts_provider} · "
+                f"{state.get('tts_model') or rt.settings.tts_model}"
+                if state.get("narration_available")
+                else "timed-silence"
+            ),
+            "tts_provider": state.get("tts_provider") or rt.settings.resolved_tts_provider,
             "images": rt.settings.image_model if rt.settings.images_available else "procedural",
             "video": "ffmpeg-kenburns",
+            "sfx": (
+                f"{state.get('sfx_manifest', {}).get('model') or rt.settings.sfx_model} · "
+                f"{len(state.get('sfx_assets') or [])} cues"
+                if state.get("sfx_available")
+                else "off"
+            ),
+            "sfx_provider": "stable-audio-3" if state.get("sfx_available") else "",
+            "sfx_count": str(len(state.get("sfx_assets") or [])),
+            "attribution": (
+                "Powered by Stability AI" if state.get("sfx_available") else ""
+            ),
         },
     )
     episode_dir = rt.artifacts.episode_dir(episode_id)
+    if state.get("sfx_available"):
+        rt.artifacts.write_text(
+            episode_id,
+            "NOTICE.txt",
+            "This episode uses Stable Audio 3, licensed under the Stability AI "
+            "Community License. Copyright © Stability AI Ltd. All Rights Reserved.\n"
+            "Powered by Stability AI. License: https://stability.ai/license\n",
+        )
     package = await asyncio.to_thread(
-        build_package, episode_dir=episode_dir, manifest=manifest
+        build_package,
+        episode_dir=episode_dir,
+        manifest=manifest,
+        include_sfx_assets=rt.settings.sfx_package_assets,
     )
     return {
         "package": package,

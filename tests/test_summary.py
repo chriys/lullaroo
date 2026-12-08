@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from api.summary import artifact_url, episode_card, image_url
+from api.summary import _sfx_summary, artifact_url, episode_card, image_url
 
 
 def test_episode_card_derives_urls() -> None:
@@ -40,3 +40,69 @@ def test_episode_card_tolerates_missing_fields() -> None:
     assert card["title"] == "Untitled episode"
     assert card["cover_url"] is None
     assert card["audio_url"] is None
+
+
+def test_sfx_summary_exposes_ready_cues_and_take() -> None:
+    values = {
+        "sfx_take": 2,
+        "narration_path": "audio/narration.mp3",
+        "sfx_manifest": {
+            "available": True,
+            "model": "small-sfx",
+            "notes": ["ambience capped"],
+            "attribution": "Powered by Stability AI",
+            "license": "Stability AI Community License",
+        },
+        "sfx_plan": {
+            "cues": [
+                {
+                    "id": "one-01",
+                    "kind": "one_shot",
+                    "prompt": "door slams",
+                    "start_s": 3.5,
+                    "duration_s": 2.0,
+                },
+                {
+                    "id": "one-02",
+                    "kind": "one_shot",
+                    "prompt": "skipped",
+                    "start_s": 8.0,
+                },
+            ]
+        },
+        "sfx_assets": [
+            {
+                "cue_id": "one-01",
+                "kind": "one_shot",
+                "prompt": "door slams",
+                "duration_s": 2.0,
+            }
+        ],
+    }
+    sfx, narration = _sfx_summary(values, "ep-1234abcd")
+    assert narration == artifact_url("ep-1234abcd", "narration")
+    assert sfx is not None
+    assert sfx["available"] is True
+    assert sfx["count"] == 1
+    assert sfx["take"] == 2
+    assert sfx["cues"][0]["url"].endswith("/sfx/one-01.wav?v=2")
+    assert sfx["notes"] == ["ambience capped"]
+
+
+def test_sfx_summary_is_none_without_a_plan() -> None:
+    sfx, narration = _sfx_summary({}, "ep-1234abcd")
+    assert sfx is None
+    assert narration is None
+
+
+def test_sfx_summary_hides_the_panel_when_disabled() -> None:
+    sfx, _ = _sfx_summary(
+        {
+            "sfx_manifest": {
+                "available": False,
+                "notes": ["SFX sidecar is disabled; the narration master was kept."],
+            }
+        },
+        "ep-1234abcd",
+    )
+    assert sfx is None

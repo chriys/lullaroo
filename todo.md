@@ -8,7 +8,7 @@ Create a production system that takes a genre/formula + short episode brief and 
 2. Full script
 3. Continuity-checked & engagement-polished script
 4. TTS-ready formatted script
-5. Audio (via OpenAI TTS)
+5. Audio (via ElevenLabs or Google Cloud Chirp 3 HD)
 6. Simple animated video (Flux images + Ken Burns style motion)
 7. Final packaged episode
 
@@ -46,7 +46,7 @@ The system must support human-in-the-loop gates and be usable through a clean we
 
 **Tools the agents can use**
 - File read/write (for bibles and scripts)
-- OpenAI TTS
+- ElevenLabs / Google Cloud Chirp 3 HD TTS
 - Flux.1 Schnell image generation
 - Basic video assembly (ffmpeg / moviepy style Ken Burns)
 
@@ -89,7 +89,7 @@ Open threads from previous episode: [list]
 - Make the graph resumable (checkpointing).
 - Add clear logging so we can see which agent is running.
 - Include example Series Bible and Character Bible files.
-- Keep costs low (DeepSeek + Flux Schnell + OpenAI tts-1).
+- Keep costs low (DeepSeek + Flux Schnell + ElevenLabs / Chirp 3 HD).
 - Code should be production-ready and well-commented.
 
 Start by creating the full project structure, then implement the LangGraph workflow, agents, tools, and finally the frontend.

@@ -42,9 +42,22 @@ class EpisodeState(TypedDict, total=False):
     # production
     tts_script: dict[str, Any]
     tts_segments: list[dict[str, Any]]
+    tts_provider: str
+    tts_model: str
+    voice_cast: dict[str, str]
     audio_path: str
     audio_duration: float
     narration_available: bool
+    narration_path: str
+    narration_note: str
+    audio_mix_path: str
+    sfx_plan: dict[str, Any]
+    sfx_cues: list[dict[str, Any]]
+    sfx_assets: list[dict[str, Any]]
+    sfx_manifest: dict[str, Any]
+    sfx_available: bool
+    sfx_take: int
+    sfx_feedback: str
     media_notes: Annotated[list[str], operator.add]
     scene_plan: dict[str, Any]
     images: list[dict[str, Any]]

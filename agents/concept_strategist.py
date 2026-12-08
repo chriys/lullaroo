@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 
 from agents.base import AgentContext, dump, system_for
-from agents.tts_utils import NON_NARRATOR_VOICES
 from core.utils import now_iso, slugify
 from memory.models import (
+    VOICE_ARCHETYPES,
     Character,
     CharacterBible,
     ConceptCandidates,
@@ -337,9 +337,14 @@ def concept_to_bible(concept: SeriesConcept) -> SeriesBible:
     )
 
 
+CHARACTER_VOICE_ARCHETYPES = tuple(
+    archetype for archetype in VOICE_ARCHETYPES if archetype != "neutral"
+)
+
+
 def _voice_for(name: str) -> str:
     index = int(hashlib.sha1(name.encode("utf-8")).hexdigest()[:6], 16)
-    return NON_NARRATOR_VOICES[index % len(NON_NARRATOR_VOICES)]
+    return CHARACTER_VOICE_ARCHETYPES[index % len(CHARACTER_VOICE_ARCHETYPES)]
 
 
 def concept_to_characters(concept: SeriesConcept) -> CharacterBible:

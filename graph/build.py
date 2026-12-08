@@ -46,6 +46,7 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
     builder.add_node("script_gate", node(nodes.script_gate))
     builder.add_node("voice", node(nodes.voice))
     builder.add_node("production", node(nodes.production))
+    builder.add_node("sound_design", node(nodes.sound_design))
     builder.add_node("animation", node(nodes.animation))
     builder.add_node("media_gate", node(nodes.media_gate))
     builder.add_node("packager", node(nodes.packager))
@@ -90,7 +91,8 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
         },
     )
     builder.add_edge("voice", "production")
-    builder.add_edge("production", "animation")
+    builder.add_edge("production", "sound_design")
+    builder.add_edge("sound_design", "animation")
     builder.add_edge("animation", "media_gate")
     builder.add_conditional_edges(
         "media_gate",
@@ -99,6 +101,7 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
             "packager": "packager",
             "animation": "animation",
             "voice": "voice",
+            "sound_design": "sound_design",
             "script_writer": "script_writer",
             "cancelled": "cancelled",
         },

@@ -1,0 +1,87 @@
+# Single-VM production topology.  The API is stateful (SQLite, checkpoints,
+# local artifacts) and assumes one replica.  The SFX sidecar is internal only.
+#
+#   cp .env.example .env
+#   echo "hf_..." > .hf_token        # accepted Stable Audio 3 license
+#   docker compose up -d --build api sfx
+#   docker compose --profile studio up -d studio
+name: lullaroo
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      ENVIRONMENT: prod
+      SFX_ENABLED: ${SFX_ENABLED:-true}
+      SFX_SIDECAR_URL: http://sfx:8765
+      SFX_MODEL: ${SFX_MODEL:-small-sfx}
+      SFX_API_TOKEN: ${SFX_API_TOKEN:-}
+      MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    volumes:
+      - lullaroo-data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      sfx:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  sfx:
+    build:
+      context: .
+      dockerfile: services/sfx/Dockerfile
+      args:
+        SA3_REPO: ${SA3_REPO:-stabilityai/stable-audio-3-small-sfx}
+        PREFETCH_WEIGHTS: ${PREFETCH_WEIGHTS:-1}
+      secrets:
+        - hf_token
+    environment:
+      SA3_BACKEND: ${SA3_BACKEND:-torch}
+      SA3_MODEL: ${SA3_MODEL:-small-sfx}
+      SA3_DEVICE: ${SA3_DEVICE:-cpu}
+      SA3_THREADS: ${SA3_THREADS:-4}
+      SA3_MODEL_CACHE: /models
+      HF_HOME: /models
+      HF_HUB_OFFLINE: "1"
+      SFX_API_TOKEN: ${SFX_API_TOKEN:-}
+    mem_limit: 8g
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 600s
+
+  studio:
+    profiles: ["studio"]
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  lullaroo-data:
+
+secrets:
+  hf_token:
+    file: ${HF_TOKEN_FILE:-.hf_token}

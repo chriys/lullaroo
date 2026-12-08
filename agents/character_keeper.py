@@ -40,8 +40,9 @@ Return the complete character bible required to write this approved episode.
 - Keep every existing character id, name, voice and secret stable.
 - Add a character only when the approved outline genuinely needs a new speaking role.
   Minor offstage figures may be referenced without entries.
-- Give every character a distinct, speakable voice from this set: alloy, echo, fable,
-  nova, shimmer. Never assign onyx — it is reserved for the narrator.
+- Give every character a distinct casting archetype from this set: warm-female,
+  bright-female, smoky-female, youthful-female, gravel-female, warm-male, deep-male,
+  crisp-male, gravel-male, youthful-male. Never use neutral for a character.
 - speech_patterns must describe rhythm and vocabulary, not accent stereotypes.
 - Update arc_state so it reflects the start of THIS episode.
 - Keep relationships symmetric and specific. Include every pair that shares a scene.

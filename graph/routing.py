@@ -63,6 +63,8 @@ def after_media_gate(state: EpisodeState) -> str:
         return "animation"
     if action == "regenerate_audio":
         return "voice"
+    if action == "regenerate_sound":
+        return "sound_design"
     if action == "revise":
         return "script_writer"
     return "packager"

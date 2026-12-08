@@ -15,6 +15,14 @@ from typing import Any
 
 from api.genres import get_genre
 from core.logging import get_logger
+from core.voices import (
+    normalize_provider,
+    provider_env,
+    provider_label,
+    provider_model,
+    voice_label,
+    voice_name,
+)
 from graph.runtime import Runtime
 
 logger = get_logger("lullaroo.summary")
@@ -36,6 +44,72 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _sfx_summary(
+    values: dict[str, Any], episode_id: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    manifest = _as_dict(values.get("sfx_manifest"))
+    plan = _as_dict(values.get("sfx_plan"))
+    cues = [item for item in plan.get("cues") or [] if isinstance(item, dict)]
+    assets = {
+        item.get("cue_id"): item
+        for item in values.get("sfx_assets") or []
+        if isinstance(item, dict)
+    }
+    narration_relative = str(values.get("narration_path") or "")
+    narration_url = (
+        artifact_url(episode_id, "narration") if narration_relative else None
+    )
+    if not manifest and not cues:
+        return None, narration_url
+
+    take = int(values.get("sfx_take") or 0)
+    ready: list[dict[str, Any]] = []
+    for cue in cues:
+        asset = assets.get(cue.get("id"))
+        if not asset:
+            continue
+        ready.append(
+            {
+                "id": cue.get("id"),
+                "prompt": (
+                    cue.get("source_line")
+                    or cue.get("prompt")
+                    or asset.get("prompt")
+                    or ""
+                ),
+                "kind": cue.get("kind") or asset.get("kind") or "one_shot",
+                "start": cue.get("start_s") or 0.0,
+                "duration": asset.get("duration_s") or cue.get("duration_s") or 0.0,
+                "url": (
+                    f"/api/episodes/{episode_id}/sfx/"
+                    f"{cue.get('id')}.wav?v={take}"
+                ),
+            }
+        )
+    notes = list(manifest.get("notes") or [])
+    if not ready and not manifest.get("available"):
+        quiet = any(
+            "disabled" in note.lower() or "no sfx cues" in note.lower()
+            for note in notes
+        )
+        if quiet:
+            return None, narration_url
+
+    payload = {
+        "available": bool(manifest.get("available")) and bool(ready),
+        "model": manifest.get("model") or "",
+        "count": len(ready),
+        "take": take,
+        "cues": ready,
+        "notes": notes,
+        "attribution": manifest.get("attribution") or "Powered by Stability AI",
+        "license": manifest.get("license") or "Stability AI Community License",
+        "plan_url": artifact_url(episode_id, "sfx-plan"),
+        "manifest_url": artifact_url(episode_id, "sfx-manifest"),
+    }
+    return payload, narration_url
+
+
 def _snapshot_config(episode_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": episode_id}}
 
@@ -51,6 +125,10 @@ def _fingerprint(payload: dict[str, Any]) -> str:
         "script": len(payload.get("script") or ""),
         "outline": len(payload.get("outline_markdown") or ""),
         "audio": payload.get("audio_url"),
+        "narration": payload.get("narration_url"),
+        "sfx": (payload.get("sfx") or {}).get("count"),
+        "sfx_available": (payload.get("sfx") or {}).get("available"),
+        "sfx_take": (payload.get("sfx") or {}).get("take"),
         "video": payload.get("video_url"),
         "cover": payload.get("cover_url"),
         "package": (payload.get("package") or {}).get("zip_url"),
@@ -174,7 +252,7 @@ def _cast_summary(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
         speaker = str(segment.get("speaker") or "NARRATOR")
         entry = cast.setdefault(
             speaker,
-            {"speaker": speaker, "voice": segment.get("voice") or "onyx", "lines": 0},
+            {"speaker": speaker, "voice": segment.get("voice") or "", "lines": 0},
         )
         entry["lines"] += 1
     return sorted(cast.values(), key=lambda item: (-item["lines"], item["speaker"]))
@@ -286,15 +364,45 @@ async def build_summary(
         manifest = _as_dict(values.get("package"))
         package.setdefault("files", manifest.get("files") or [])
 
+    provider = normalize_provider(
+        values.get("tts_provider") or brief.get("tts_provider"),
+        runtime.settings.resolved_tts_provider,
+    )
     tts_script = _as_dict(values.get("tts_script"))
     segments = [item for item in tts_script.get("segments") or [] if isinstance(item, dict)]
+    narration_note = str(values.get("narration_note") or "")
+    if not narration_note:
+        # Checkpoints written before ``narration_note`` existed still carry the
+        # render failure in the media notes; surface it for the booth warning.
+        for note in values.get("media_notes") or []:
+            text = str(note)
+            lowered = text.lower()
+            if "narration" in lowered and ("silence" in lowered or "tts" in lowered):
+                narration_note = text
+                break
     tts = None
     if segments:
+        cast = _cast_summary(segments)
+        for member in cast:
+            member["voice_label"] = voice_label(provider, str(member.get("voice") or ""))
         tts = {
             "title": tts_script.get("title") or title,
             "segment_count": len(segments),
-            "cast": _cast_summary(segments),
-            "voices": sorted({str(item.get("voice") or "onyx") for item in segments}),
+            "cast": cast,
+            "voices": sorted(
+                {
+                    voice_name(provider, str(item.get("voice") or ""))
+                    for item in segments
+                    if item.get("voice")
+                }
+            ),
+            "provider": provider,
+            "provider_label": provider_label(provider),
+            "provider_env": provider_env(provider),
+            "provider_available": runtime.settings.tts_provider_available(provider),
+            "model": values.get("tts_model") or provider_model(provider, runtime.settings),
+            "single_narrator": bool(brief.get("single_narrator")),
+            "note": narration_note,
         }
 
     logs = values.get("logs") or []
@@ -321,6 +429,9 @@ async def build_summary(
             series_title = ""
 
     usage = row.get("usage") or runtime.llm.usage_for(episode_id)
+    sfx, narration_url = _sfx_summary(values, episode_id)
+    if narration_url and not exists("audio/narration.mp3"):
+        narration_url = None
 
     payload: dict[str, Any] = {
         "id": episode_id,
@@ -352,8 +463,10 @@ async def build_summary(
         "tts": tts,
         "images": images,
         "audio_url": audio_url,
+        "narration_url": narration_url,
         "audio_duration": values.get("audio_duration") or row.get("duration_seconds"),
         "narration_available": values.get("narration_available"),
+        "sfx": sfx,
         "video_url": video_url,
         "cover_url": cover_url,
         "package": package or None,

@@ -82,6 +82,7 @@ def test_media_gate_actions() -> None:
     assert after_media_gate({"gate_decision": "approve"}) == "packager"
     assert after_media_gate({"gate_decision": "regenerate_visuals"}) == "animation"
     assert after_media_gate({"gate_decision": "regenerate_audio"}) == "voice"
+    assert after_media_gate({"gate_decision": "regenerate_sound"}) == "sound_design"
     assert after_media_gate({"gate_decision": "revise"}) == "script_writer"
     assert after_media_gate({"gate_decision": "reject"}) == "cancelled"
 

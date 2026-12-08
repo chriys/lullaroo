@@ -12,7 +12,7 @@ export const STAGES: Stage[] = [
   { id: "outline", label: "Outline", short: "Outline" },
   { id: "cast", label: "Cast & voices", short: "Cast" },
   { id: "script", label: "Script", short: "Script" },
-  { id: "voice", label: "Narration", short: "Voice" },
+  { id: "voice", label: "Narration & sound", short: "Voice" },
   { id: "picture", label: "Picture", short: "Picture" },
   { id: "package", label: "Package", short: "Package" },
   { id: "final", label: "Final cut", short: "Final" },
@@ -36,6 +36,8 @@ const STAGE_INDEX: Record<string, number> = {
   quality: 3,
   voice: 4,
   audio: 4,
+  sound_design: 4,
+  mixing: 4,
   animation: 5,
   picture: 5,
   media_review: 5,
@@ -88,8 +90,10 @@ export function stageDescription(stage?: string | null): string {
     continuity: "Continuity is checking the draft against canon.",
     engagement: "The retention pass is sharpening tension and hooks.",
     quality: "The critic is scoring the polished script.",
-    voice: "The voice director is blocking narration and casting TTS voices.",
+    voice: "The voice director is casting ElevenLabs / Chirp 3 HD voices and directing the performance.",
     audio: "Narration is being rendered.",
+    sound_design: "Stable Audio 3 is generating sound effects and the final mix is being built.",
+    mixing: "Sound effects and ambience are being mixed under the narration.",
     animation: "Frames are being composed and animated.",
     media_review: "Audio and picture are ready for review.",
     packaging: "Deliverables are being assembled into a package.",
@@ -159,7 +163,9 @@ export function actionLabel(action: GateAction): string {
     case "regenerate_visuals":
       return "Cut new visuals";
     case "regenerate_audio":
-      return "Rebuild audio";
+      return "Rebuild narration";
+    case "regenerate_sound":
+      return "Regenerate sound";
     case "revise":
       return "Revise the script";
     case "reject":
@@ -179,6 +185,8 @@ export function actionHint(action: GateAction): string {
       return "Keep the sound, cut a new set of frames.";
     case "regenerate_audio":
       return "Keep the picture, re-render the narration.";
+    case "regenerate_sound":
+      return "Keep the narration, generate a new SFX and ambience pass.";
     case "revise":
       return "Go back to the writer before re-producing.";
     case "reject":

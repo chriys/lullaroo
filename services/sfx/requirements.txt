@@ -1,0 +1,16 @@
+# Runtime deps for the Stable Audio 3 sidecar.
+# torch/torchaudio are installed from the CPU wheel index in the Dockerfile;
+# stable-audio-3 itself is installed with --no-deps from a pinned git SHA.
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic-settings>=2.6
+numpy>=2.2.6
+soundfile>=0.13.1
+einops>=0.8.2
+einops-exts>=0.0.4
+packaging>=26.0
+safetensors>=0.7.0
+tqdm>=4.67.3
+huggingface-hub>=1.7.1
+transformers>=5.8.0
+sentencepiece>=0.2.0

@@ -19,7 +19,51 @@ import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, pluralize } from "@/lib/format";
-import type { Formula, SeriesCard, StudioConfig } from "@/lib/types";
+import type {
+  Character,
+  Formula,
+  SeriesCard,
+  StudioConfig,
+  TTSProviderConfig,
+  TTSProviderId,
+} from "@/lib/types";
+
+function providerFor(
+  config: StudioConfig,
+  id: TTSProviderId,
+): TTSProviderConfig | null {
+  return config.tts?.providers.find((item) => item.id === id) ?? null;
+}
+
+function pickDefaultVoice(
+  provider: TTSProviderConfig,
+  archetype: string,
+  index: number,
+  narrator: string,
+): string {
+  const voices = provider.voices.filter((voice) => voice.id !== narrator);
+  if (!voices.length) return provider.default_voice;
+  const matches = voices.filter((voice) => voice.archetypes.includes(archetype));
+  const pool = matches.length ? matches : voices;
+  return pool[index % pool.length]?.id ?? provider.default_voice;
+}
+
+function buildCastSelection(
+  provider: TTSProviderConfig,
+  characters: Character[],
+): { narrator: string; voices: Record<string, string> } {
+  const narrator = provider.default_voice || provider.voices[0]?.id || "";
+  const voices: Record<string, string> = {};
+  characters.forEach((character, index) => {
+    voices[character.id] = pickDefaultVoice(
+      provider,
+      character.voice,
+      index,
+      narrator,
+    );
+  });
+  return { narrator, voices };
+}
 
 export function BriefComposer({
   seriesOptions,
@@ -45,6 +89,13 @@ export function BriefComposer({
   const [threads, setThreads] = useState<string[]>([]);
   const [threadDraft, setThreadDraft] = useState("");
   const [titleHint, setTitleHint] = useState("");
+
+  const [cast, setCast] = useState<Character[]>([]);
+  const [loadingCast, setLoadingCast] = useState(false);
+  const [provider, setProvider] = useState<TTSProviderId>("elevenlabs");
+  const [narratorVoice, setNarratorVoice] = useState("");
+  const [characterVoices, setCharacterVoices] = useState<Record<string, string>>({});
+  const [singleNarrator, setSingleNarrator] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -81,6 +132,35 @@ export function BriefComposer({
     setThreads([]);
   }
 
+  function resetVoices(
+    next: StudioConfig,
+    providerId: TTSProviderId,
+    characters: Character[],
+  ) {
+    const active = providerFor(next, providerId);
+    if (!active) return;
+    const selection = buildCastSelection(active, characters);
+    setNarratorVoice(selection.narrator);
+    setCharacterVoices(selection.voices);
+  }
+
+  async function loadCast(seriesId: string, next: StudioConfig) {
+    setLoadingCast(true);
+    try {
+      const detail = await api.series(seriesId);
+      const characters = detail.characters.characters;
+      setCast(characters);
+      const providerId = next.tts?.default_provider ?? "elevenlabs";
+      setProvider(providerId);
+      resetVoices(next, providerId, characters);
+    } catch {
+      setCast([]);
+      resetVoices(next, next.tts?.default_provider ?? "elevenlabs", []);
+    } finally {
+      setLoadingCast(false);
+    }
+  }
+
   async function loadConfig() {
     setLoadingConfig(true);
     setLoadError(null);
@@ -93,6 +173,7 @@ export function BriefComposer({
         seriesOptions[0];
       if (preferred) {
         applySeries(preferred, next);
+        void loadCast(preferred.id, next);
       } else {
         const first = next.formulas[0];
         if (first) {
@@ -102,6 +183,7 @@ export function BriefComposer({
           setThreads(first.threads);
         }
         setLength(next.lengths.includes(15) ? 15 : next.lengths[0] ?? 15);
+        resetVoices(next, next.tts?.default_provider ?? "elevenlabs", []);
       }
     } catch (error) {
       setLoadError(errorMessage(error));
@@ -132,9 +214,21 @@ export function BriefComposer({
     goal.trim().length >= 8 &&
     tone.trim().length >= 2;
 
+  const providers = config?.tts?.providers ?? [];
+  const activeProvider = providers.find((item) => item.id === provider) ?? providers[0] ?? null;
+  const narratorMeta = activeProvider?.voices.find(
+    (voice) => voice.id === narratorVoice,
+  );
+
   function chooseSeries(series: SeriesCard) {
     if (!config) return;
     applySeries(series, config);
+    void loadCast(series.id, config);
+  }
+
+  function chooseProvider(next: TTSProviderId) {
+    setProvider(next);
+    if (config) resetVoices(config, next, cast);
   }
 
   function choosePreset(preset: Formula) {
@@ -175,6 +269,14 @@ export function BriefComposer({
         tone: tone.trim(),
         open_threads: threads,
         title_hint: titleHint.trim() || null,
+        tts_provider: provider,
+        single_narrator: singleNarrator,
+        voice_cast: singleNarrator
+          ? { NARRATOR: narratorVoice }
+          : {
+              NARRATOR: narratorVoice,
+              ...characterVoices,
+            },
       });
       toast({
         title: "Brief accepted.",
@@ -590,6 +692,147 @@ export function BriefComposer({
               </p>
             </div>
           </section>
+
+          <section className="panel p-5 sm:p-6">
+            <StepHeader
+              index="04"
+              title="The sound"
+              hint="Pick the narrator engine, then cast every role. These voices perform emotion, not just words."
+            />
+
+            <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
+              {providers.map((item) => {
+                const active = item.id === provider;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => chooseProvider(item.id)}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-xl border p-4 text-left transition-all duration-300",
+                      active
+                        ? "border-amber/40 bg-[linear-gradient(160deg,rgba(233,184,114,0.1),rgba(201,122,82,0.03))]"
+                        : "border-white/[0.07] bg-white/[0.015] hover:border-white/15 hover:bg-white/[0.03]",
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-[0.44rem] uppercase tracking-[0.14em] text-amber/70">
+                        {item.model}
+                      </span>
+                      <span
+                        className={cn(
+                          "grid size-4 shrink-0 place-items-center rounded-full border",
+                          active
+                            ? "border-amber bg-amber text-ink"
+                            : "border-white/15 text-transparent",
+                        )}
+                      >
+                        <Check className="size-2.5" strokeWidth={3} />
+                      </span>
+                    </div>
+                    <p className="display mt-1.5 text-[1.2rem] leading-tight text-cream">
+                      {item.label}
+                    </p>
+                    <p className="mt-1 line-clamp-3 text-[0.67rem] leading-relaxed text-muted">
+                      {item.description}
+                    </p>
+                    <p
+                      className={cn(
+                        "mt-2 font-mono text-[0.44rem] uppercase tracking-[0.1em]",
+                        item.available ? "text-sage/80" : "text-amber/70",
+                      )}
+                    >
+                      {item.available ? "Key detected" : `Needs ${item.env_var}`}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeProvider && !activeProvider.available ? (
+              <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[0.66rem] leading-relaxed text-amber/80">
+                No <span className="font-mono">{activeProvider.env_var}</span> is set. The
+                episode still runs end to end, but narration renders as timed silence until
+                a key is added or you switch provider.
+              </p>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => setSingleNarrator((value) => !value)}
+              aria-pressed={singleNarrator}
+              className={cn(
+                "mt-4 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition",
+                singleNarrator
+                  ? "border-amber/35 bg-amber/[0.05]"
+                  : "border-white/[0.07] bg-white/[0.015] hover:border-white/15 hover:bg-white/[0.03]",
+              )}
+            >
+              <span
+                className={cn(
+                  "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border",
+                  singleNarrator
+                    ? "border-amber bg-amber text-ink"
+                    : "border-white/15 text-transparent",
+                )}
+              >
+                <Check className="size-2.5" strokeWidth={3} />
+              </span>
+              <span>
+                <span className="block text-[0.78rem] text-cream/90">
+                  Single narrator
+                </span>
+                <span className="mt-0.5 block text-[0.66rem] leading-relaxed text-muted">
+                  One voice performs every role, documentary-style — pitch, pace and
+                  register shift by character and emotion. No separate character casting.
+                </span>
+              </span>
+            </button>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              {activeProvider ? (
+                <VoiceSelect
+                  label="Narrator"
+                  hint={
+                    singleNarrator
+                      ? "Performs every role; register shifts per character."
+                      : "The voice that holds the episode together."
+                  }
+                  value={narratorVoice}
+                  voices={activeProvider.voices}
+                  onChange={setNarratorVoice}
+                />
+              ) : null}
+              {!singleNarrator
+                ? cast.map((character) => (
+                    <VoiceSelect
+                      key={character.id}
+                      label={character.name}
+                      hint={`${character.role} · ${character.voice.replaceAll("-", " ")}`}
+                      value={characterVoices[character.id] ?? ""}
+                      voices={activeProvider?.voices ?? []}
+                      onChange={(value) =>
+                        setCharacterVoices((current) => ({
+                          ...current,
+                          [character.id]: value,
+                        }))
+                      }
+                    />
+                  ))
+                : null}
+            </div>
+
+            <p className="mt-3 text-[0.64rem] leading-relaxed text-faint">
+              {singleNarrator
+                ? "Single narrator mode: every role renders on this voice. The voice director shifts pitch, pace and register between characters."
+                : loadingCast
+                  ? "Casting from the character bible…"
+                  : cast.length
+                    ? "Every speaking role is cast. The audio director will direct each line to these voices."
+                    : "The character keeper assembles the cast with the episode. The narrator is cast now; character voices default from their archetypes."}
+            </p>
+          </section>
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-24">
@@ -613,6 +856,11 @@ export function BriefComposer({
                 <p className="mt-1.5 text-[0.72rem] text-muted">
                   {tone || "No tone set"} · {length} minutes · ≈{" "}
                   {words.toLocaleString()} words
+                </p>
+                <p className="mt-1 font-mono text-[0.48rem] uppercase tracking-[0.12em] text-faint">
+                  {activeProvider?.short_label ?? "Narrator"} ·{" "}
+                  {narratorMeta?.name ?? "default voice"}
+                  {singleNarrator ? " · single narrator" : ""}
                 </p>
 
                 <div className="mt-5 rounded-xl border border-white/[0.07] bg-black/25 p-3.5">
@@ -719,6 +967,41 @@ function StepHeader({
         <p className="mt-1.5 text-[0.72rem] text-muted">{hint}</p>
       </div>
     </div>
+  );
+}
+
+function VoiceSelect({
+  label,
+  hint,
+  value,
+  voices,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  voices: TTSProviderConfig["voices"];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="label">{label}</span>
+      <select
+        className="field"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {value && !voices.some((voice) => voice.id === value) ? (
+          <option value={value}>{value}</option>
+        ) : null}
+        {voices.map((voice) => (
+          <option key={voice.id} value={voice.id}>
+            {voice.label}
+          </option>
+        ))}
+      </select>
+      <span className="mt-1 block text-[0.62rem] text-faint">{hint}</span>
+    </label>
   );
 }
 

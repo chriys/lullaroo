@@ -81,7 +81,7 @@ export function BiblesStrip({
                 >
                   <span className="truncate text-cream/80">{character.name}</span>
                   <span className="shrink-0 font-mono text-[0.5rem] uppercase tracking-[0.12em] text-faint">
-                    {character.voice}
+                    {character.voice.replaceAll("-", " ")}
                   </span>
                 </div>
               ))}
@@ -109,7 +109,13 @@ export function BiblesStrip({
               <div className="flex justify-between gap-3">
                 <dt className="text-faint">Narration</dt>
                 <dd className="truncate text-cream/75">
-                  {config.features.tts ? config.engine.tts_model : "timed silence"}
+                  {config.features.tts
+                    ? `${
+                        config.engine.tts_provider === "google_chirp3"
+                          ? "Chirp 3 HD"
+                          : "ElevenLabs"
+                      } · ${config.engine.tts_model}`
+                    : "timed silence"}
                 </dd>
               </div>
               <div className="flex justify-between gap-3">

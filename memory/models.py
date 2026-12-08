@@ -10,7 +10,26 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TTS_VOICES = ("alloy", "echo", "fable", "onyx", "nova", "shimmer")
+# Narration providers the studio can render with.  The human picks one per
+# episode; the cast stores a provider-neutral *archetype* so a series can move
+# between providers without losing its casting intent.
+TTS_PROVIDERS = ("elevenlabs", "google_chirp3")
+TTSProvider = Literal["elevenlabs", "google_chirp3"]
+
+VOICE_ARCHETYPES = (
+    "warm-female",
+    "bright-female",
+    "smoky-female",
+    "youthful-female",
+    "gravel-female",
+    "warm-male",
+    "deep-male",
+    "crisp-male",
+    "gravel-male",
+    "youthful-male",
+    "neutral",
+)
+
 Motion = Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]
 Severity = Literal["low", "medium", "high"]
 
@@ -24,6 +43,24 @@ class EpisodeBrief(BaseModel):
     tone: str = Field(default="Dark romantic suspense")
     open_threads: list[str] = Field(default_factory=list)
     title_hint: str | None = None
+    tts_provider: TTSProvider | None = Field(
+        default=None,
+        description="Narration provider chosen by the director: elevenlabs or google_chirp3",
+    )
+    voice_cast: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Director's voice picks, keyed by character id or speaker name in capitals "
+            "(including NARRATOR). Values are provider voice ids."
+        ),
+    )
+    single_narrator: bool = Field(
+        default=False,
+        description=(
+            "One narrator performs every role, documentary-style: pitch, pace and register "
+            "shift by character and emotion instead of casting separate voices."
+        ),
+    )
 
     @property
     def target_words(self) -> int:
@@ -37,7 +74,13 @@ class Character(BaseModel):
     role: str = Field(description="lead, antagonist, confidant, guest…")
     age: str = ""
     archetype: str = ""
-    voice: str = Field(default="shimmer", description=f"TTS voice, one of {TTS_VOICES}")
+    voice: str = Field(
+        default="warm-female",
+        description=(
+            "Provider-neutral casting archetype used to cast this role: "
+            f"one of {VOICE_ARCHETYPES}. The episode's provider maps it to a real voice."
+        ),
+    )
     speech_patterns: str = Field(default="", description="rhythm, vocabulary, verbal tics")
     desire: str = ""
     fear: str = ""
@@ -225,9 +268,15 @@ class CriticReport(BaseModel):
 class TTSSegment(BaseModel):
     id: int = 0
     speaker: str = "NARRATOR"
-    voice: str = Field(default="onyx", description=f"one of {TTS_VOICES}")
+    voice: str = Field(
+        default="",
+        description="Provider voice id assigned by the audio director from the cast map",
+    )
     text: str
-    direction: str = Field(default="", description="delivery note; never spoken")
+    direction: str = Field(
+        default="",
+        description="Acting note that drives emotion; never spoken",
+    )
     pause_after_ms: int = Field(default=280, ge=0, le=3000)
 
 
@@ -262,6 +311,66 @@ class EpisodeManifest(BaseModel):
     word_count: int = 0
     files: list[dict[str, str]] = Field(default_factory=list)
     engine: dict[str, str] = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------- sound
+SFXKind = Literal["one_shot", "ambience"]
+
+
+class SFXCue(BaseModel):
+    """One planned sound event, already timed against the narration."""
+
+    id: str
+    kind: SFXKind = "one_shot"
+    prompt: str
+    scene: int | None = None
+    source_line: str = ""
+    anchor_segment_id: int | None = None
+    start_s: float = 0.0
+    end_s: float | None = None
+    duration_s: float = 5.0
+    gain_db: float = -7.0
+    fade_in_s: float = 0.0
+    fade_out_s: float = 0.2
+    loop: bool = False
+    duck: bool = False
+    seed: int = -1
+
+
+class SFXPlan(BaseModel):
+    version: int = 1
+    engine: str = "stable-audio-3"
+    model: str = "small-sfx"
+    episode_duration_s: float = 0.0
+    cues: list[SFXCue] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class SFXAsset(BaseModel):
+    cue_id: str
+    kind: SFXKind = "one_shot"
+    path: str
+    prompt: str = ""
+    duration_s: float = 0.0
+    seed: int = -1
+    model: str = ""
+    sha256: str = ""
+    bytes: int = 0
+    source: Literal["generated", "cache"] = "generated"
+
+
+class SFXManifest(BaseModel):
+    available: bool = False
+    model: str = ""
+    generated_at: str = ""
+    attribution: str = "Powered by Stability AI"
+    license: str = "Stability AI Community License"
+    mix_path: str = ""
+    narration_path: str = ""
+    loudness_lufs: float = -16.0
+    assets: list[SFXAsset] = Field(default_factory=list)
+    skipped: list[dict[str, str]] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 class ApprovalRecord(BaseModel):

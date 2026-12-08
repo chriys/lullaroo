@@ -167,9 +167,13 @@ export function NotesCard({ episode }: { episode: EpisodeSummary }) {
   const notes = [...(episode.media_notes ?? [])];
   if (
     episode.narration_available === false &&
-    !notes.some((note) => /silence|openai/i.test(note))
+    !notes.some((note) => /silence|openai|tts/i.test(note))
   ) {
-    notes.push("Narration rendered as timed silence (no OpenAI key).");
+    notes.push(
+      episode.tts?.provider_available === false
+        ? "Narration rendered as timed silence (no TTS key)."
+        : "Narration fell back to silence on some lines.",
+    );
   }
   if (episode.error) notes.push(episode.error);
   if (!notes.length) return null;
