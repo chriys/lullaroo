@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_temperature: float = 0.75
     llm_timeout_seconds: float = 180.0
+    # none | minimal | low | medium | high — for thinking models (e.g. Gemini),
+    # whose hidden reasoning tokens otherwise eat into each agent's max_tokens.
+    llm_reasoning_effort: str | None = None
 
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
