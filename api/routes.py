@@ -361,24 +361,16 @@ async def list_episodes(
     }
 
 
-def _clean_voice_cast(provider: str, voice_cast: dict[str, str]) -> dict[str, str]:
-    if len(voice_cast) > 64:
-        raise HTTPException(status_code=400, detail="Too many voice selections")
-    cleaned: dict[str, str] = {}
-    for key, value in voice_cast.items():
-        speaker = (key or "").strip()
-        voice = (value or "").strip()
-        if not speaker or not voice:
-            continue
-        if len(speaker) > 80 or len(voice) > 120:
-            raise HTTPException(status_code=400, detail="Voice selection is too long")
-        if not is_valid_voice(provider, voice):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Voice '{voice}' is not available on {provider_label(provider)}",
-            )
-        cleaned[speaker[:80]] = voice
-    return cleaned
+def _narrator_cast(provider: str, narrator_voice: str | None) -> dict[str, str]:
+    voice = (narrator_voice or "").strip()
+    if not voice:
+        return {}
+    if not is_valid_voice(provider, voice):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Voice '{voice}' is not available on {provider_label(provider)}",
+        )
+    return {"NARRATOR": voice}
 
 
 @router.post("/episodes", status_code=202)
@@ -390,7 +382,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
     series_id = series_record["id"]
     series_bible = await runtime.store.get_series_bible(series_id)
     provider = body.tts_provider or runtime.settings.resolved_tts_provider
-    voice_cast = _clean_voice_cast(provider, body.voice_cast)
+    voice_cast = _narrator_cast(provider, body.narrator_voice)
     brief = EpisodeBrief(
         formula=body.formula.strip(),
         goal=body.goal.strip(),
@@ -400,7 +392,6 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         title_hint=(body.title_hint or "").strip() or None,
         tts_provider=provider,
         voice_cast=voice_cast,
-        single_narrator=body.single_narrator,
     )
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"

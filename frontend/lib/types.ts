@@ -564,8 +564,7 @@ export interface CreateEpisodeInput {
   open_threads: string[];
   title_hint?: string | null;
   tts_provider?: TTSProviderId | null;
-  voice_cast?: Record<string, string>;
-  single_narrator?: boolean;
+  narrator_voice?: string | null;
 }
 
 export interface ResumeInput {

@@ -20,7 +20,6 @@ import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, pluralize } from "@/lib/format";
 import type {
-  Character,
   Formula,
   SeriesCard,
   StudioConfig,
@@ -35,34 +34,8 @@ function providerFor(
   return config.tts?.providers.find((item) => item.id === id) ?? null;
 }
 
-function pickDefaultVoice(
-  provider: TTSProviderConfig,
-  archetype: string,
-  index: number,
-  narrator: string,
-): string {
-  const voices = provider.voices.filter((voice) => voice.id !== narrator);
-  if (!voices.length) return provider.default_voice;
-  const matches = voices.filter((voice) => voice.archetypes.includes(archetype));
-  const pool = matches.length ? matches : voices;
-  return pool[index % pool.length]?.id ?? provider.default_voice;
-}
-
-function buildCastSelection(
-  provider: TTSProviderConfig,
-  characters: Character[],
-): { narrator: string; voices: Record<string, string> } {
-  const narrator = provider.default_voice || provider.voices[0]?.id || "";
-  const voices: Record<string, string> = {};
-  characters.forEach((character, index) => {
-    voices[character.id] = pickDefaultVoice(
-      provider,
-      character.voice,
-      index,
-      narrator,
-    );
-  });
-  return { narrator, voices };
+function defaultNarrator(provider: TTSProviderConfig): string {
+  return provider.default_voice || provider.voices[0]?.id || "";
 }
 
 export function BriefComposer({
@@ -90,12 +63,8 @@ export function BriefComposer({
   const [threadDraft, setThreadDraft] = useState("");
   const [titleHint, setTitleHint] = useState("");
 
-  const [cast, setCast] = useState<Character[]>([]);
-  const [loadingCast, setLoadingCast] = useState(false);
   const [provider, setProvider] = useState<TTSProviderId>("elevenlabs");
   const [narratorVoice, setNarratorVoice] = useState("");
-  const [characterVoices, setCharacterVoices] = useState<Record<string, string>>({});
-  const [singleNarrator, setSingleNarrator] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -132,33 +101,15 @@ export function BriefComposer({
     setThreads([]);
   }
 
-  function resetVoices(
-    next: StudioConfig,
-    providerId: TTSProviderId,
-    characters: Character[],
-  ) {
+  function resetVoice(next: StudioConfig, providerId: TTSProviderId) {
     const active = providerFor(next, providerId);
-    if (!active) return;
-    const selection = buildCastSelection(active, characters);
-    setNarratorVoice(selection.narrator);
-    setCharacterVoices(selection.voices);
+    if (active) setNarratorVoice(defaultNarrator(active));
   }
 
-  async function loadCast(seriesId: string, next: StudioConfig) {
-    setLoadingCast(true);
-    try {
-      const detail = await api.series(seriesId);
-      const characters = detail.characters.characters;
-      setCast(characters);
-      const providerId = next.tts?.default_provider ?? "elevenlabs";
-      setProvider(providerId);
-      resetVoices(next, providerId, characters);
-    } catch {
-      setCast([]);
-      resetVoices(next, next.tts?.default_provider ?? "elevenlabs", []);
-    } finally {
-      setLoadingCast(false);
-    }
+  function resetSound(next: StudioConfig) {
+    const providerId = next.tts?.default_provider ?? "elevenlabs";
+    setProvider(providerId);
+    resetVoice(next, providerId);
   }
 
   async function loadConfig() {
@@ -173,7 +124,6 @@ export function BriefComposer({
         seriesOptions[0];
       if (preferred) {
         applySeries(preferred, next);
-        void loadCast(preferred.id, next);
       } else {
         const first = next.formulas[0];
         if (first) {
@@ -183,8 +133,8 @@ export function BriefComposer({
           setThreads(first.threads);
         }
         setLength(next.lengths.includes(15) ? 15 : next.lengths[0] ?? 15);
-        resetVoices(next, next.tts?.default_provider ?? "elevenlabs", []);
       }
+      resetSound(next);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -223,12 +173,11 @@ export function BriefComposer({
   function chooseSeries(series: SeriesCard) {
     if (!config) return;
     applySeries(series, config);
-    void loadCast(series.id, config);
   }
 
   function chooseProvider(next: TTSProviderId) {
     setProvider(next);
-    if (config) resetVoices(config, next, cast);
+    if (config) resetVoice(config, next);
   }
 
   function choosePreset(preset: Formula) {
@@ -270,13 +219,7 @@ export function BriefComposer({
         open_threads: threads,
         title_hint: titleHint.trim() || null,
         tts_provider: provider,
-        single_narrator: singleNarrator,
-        voice_cast: singleNarrator
-          ? { NARRATOR: narratorVoice }
-          : {
-              NARRATOR: narratorVoice,
-              ...characterVoices,
-            },
+        narrator_voice: narratorVoice || null,
       });
       toast({
         title: "Brief accepted.",
@@ -697,7 +640,7 @@ export function BriefComposer({
             <StepHeader
               index="04"
               title="The sound"
-              hint="Pick the narrator engine, then cast every role. These voices perform emotion, not just words."
+              hint="Pick the narration engine and the one voice that performs the whole episode."
             />
 
             <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
@@ -758,79 +701,21 @@ export function BriefComposer({
               </p>
             ) : null}
 
-            <button
-              type="button"
-              onClick={() => setSingleNarrator((value) => !value)}
-              aria-pressed={singleNarrator}
-              className={cn(
-                "mt-4 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition",
-                singleNarrator
-                  ? "border-amber/35 bg-amber/[0.05]"
-                  : "border-white/[0.07] bg-white/[0.015] hover:border-white/15 hover:bg-white/[0.03]",
-              )}
-            >
-              <span
-                className={cn(
-                  "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border",
-                  singleNarrator
-                    ? "border-amber bg-amber text-ink"
-                    : "border-white/15 text-transparent",
-                )}
-              >
-                <Check className="size-2.5" strokeWidth={3} />
-              </span>
-              <span>
-                <span className="block text-[0.78rem] text-cream/90">
-                  Single narrator
-                </span>
-                <span className="mt-0.5 block text-[0.66rem] leading-relaxed text-muted">
-                  One voice performs every role, documentary-style — pitch, pace and
-                  register shift by character and emotion. No separate character casting.
-                </span>
-              </span>
-            </button>
-
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               {activeProvider ? (
                 <VoiceSelect
                   label="Narrator"
-                  hint={
-                    singleNarrator
-                      ? "Performs every role; register shifts per character."
-                      : "The voice that holds the episode together."
-                  }
+                  hint="Performs every role; register shifts per character."
                   value={narratorVoice}
                   voices={activeProvider.voices}
                   onChange={setNarratorVoice}
                 />
               ) : null}
-              {!singleNarrator
-                ? cast.map((character) => (
-                    <VoiceSelect
-                      key={character.id}
-                      label={character.name}
-                      hint={`${character.role} · ${character.voice.replaceAll("-", " ")}`}
-                      value={characterVoices[character.id] ?? ""}
-                      voices={activeProvider?.voices ?? []}
-                      onChange={(value) =>
-                        setCharacterVoices((current) => ({
-                          ...current,
-                          [character.id]: value,
-                        }))
-                      }
-                    />
-                  ))
-                : null}
             </div>
 
             <p className="mt-3 text-[0.64rem] leading-relaxed text-faint">
-              {singleNarrator
-                ? "Single narrator mode: every role renders on this voice. The voice director shifts pitch, pace and register between characters."
-                : loadingCast
-                  ? "Casting from the character bible…"
-                  : cast.length
-                    ? "Every speaking role is cast. The audio director will direct each line to these voices."
-                    : "The character keeper assembles the cast with the episode. The narrator is cast now; character voices default from their archetypes."}
+              One voice narrates the whole episode. The voice director shifts pitch, pace and
+              register between characters instead of casting separate voices.
             </p>
           </section>
         </div>
@@ -860,7 +745,6 @@ export function BriefComposer({
                 <p className="mt-1 font-mono text-[0.48rem] uppercase tracking-[0.12em] text-faint">
                   {activeProvider?.short_label ?? "Narrator"} ·{" "}
                   {narratorMeta?.name ?? "default voice"}
-                  {singleNarrator ? " · single narrator" : ""}
                 </p>
 
                 <div className="mt-5 rounded-xl border border-white/[0.07] bg-black/25 p-3.5">

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # Narration providers the studio can render with.  The human picks one per
 # episode; the cast stores a provider-neutral *archetype* so a series can move
@@ -50,17 +50,25 @@ class EpisodeBrief(BaseModel):
     voice_cast: dict[str, str] = Field(
         default_factory=dict,
         description=(
-            "Director's voice picks, keyed by character id or speaker name in capitals "
-            "(including NARRATOR). Values are provider voice ids."
+            "The director's narrator pick, as {\"NARRATOR\": voice id}. Lullaroo renders "
+            "every episode with one voice, so any other entry is dropped."
         ),
     )
     single_narrator: bool = Field(
-        default=False,
+        default=True,
         description=(
-            "One narrator performs every role, documentary-style: pitch, pace and register "
-            "shift by character and emotion instead of casting separate voices."
+            "Always true: one narrator performs every role, documentary-style — pitch, pace "
+            "and register shift by character and emotion instead of casting separate voices."
         ),
     )
+
+    @model_validator(mode="after")
+    def _one_voice(self) -> EpisodeBrief:
+        # Older briefs may carry a per-character cast; keep only the narrator.
+        narrator = self.voice_cast.get("NARRATOR") or self.voice_cast.get("narrator")
+        self.voice_cast = {"NARRATOR": narrator} if narrator else {}
+        self.single_narrator = True
+        return self
 
     @property
     def target_words(self) -> int:
