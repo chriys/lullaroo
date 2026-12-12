@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.config import Settings
-from memory.models import TTS_PROVIDERS, VOICE_ARCHETYPES
+from memory.models import NARRATION_STYLE_IDS, TTS_PROVIDERS, VOICE_ARCHETYPES
 
 PROVIDER_IDS: tuple[str, ...] = TTS_PROVIDERS
 DEFAULT_PROVIDER = "elevenlabs"
@@ -556,14 +556,102 @@ _ELEVENLABS_SETTINGS = {
 }
 
 
-def elevenlabs_performance(emotion: str) -> dict[str, Any]:
+# ------------------------------------------------------------ narration style
+@dataclass(frozen=True)
+class NarrationStyle:
+    """How the single narrator performs an episode.
+
+    ``direction`` steers the voice director's notes; the numbers shape the
+    provider request so the difference is audible, not only written down.
+    """
+
+    id: str
+    label: str
+    description: str
+    direction: str
+    speed: float  # multiplier on TTS_SPEED (ElevenLabs speed, Google speakingRate)
+    stability_shift: float  # added to ElevenLabs stability (lower = more volatile)
+    style_shift: float  # added to ElevenLabs style exaggeration
+    volume_db: float  # added to Google volumeGainDb
+    pause_scale: float  # multiplier on the pauses between segments
+
+    def public(self) -> dict[str, str]:
+        return {"id": self.id, "label": self.label, "description": self.description}
+
+
+NARRATION_STYLES: dict[str, NarrationStyle] = {
+    "documentary": NarrationStyle(
+        id="documentary",
+        label="Documentary",
+        description="Measured and observational. One steady voice reports the story.",
+        direction=(
+            "DOCUMENTARY STYLE: measured, observational, composed. Keep character shifts "
+            "subtle — a slight change of register and pace, never a performance. Emotion is "
+            "reported more than acted; let the words carry the drama."
+        ),
+        speed=1.0,
+        stability_shift=0.0,
+        style_shift=0.0,
+        volume_db=0.0,
+        pause_scale=1.0,
+    ),
+    "theatrical": NarrationStyle(
+        id="theatrical",
+        label="Theatrical",
+        description="Big character shifts and dramatic pauses. One actor plays the whole cast.",
+        direction=(
+            "THEATRICAL STYLE: one actor playing the whole cast on stage. Make each character "
+            "distinct through bold register, rhythm and attitude. Lean into the emotion of every "
+            "line, build tension toward the big beats and land them after a held pause."
+        ),
+        speed=0.97,
+        stability_shift=-0.12,
+        style_shift=0.15,
+        volume_db=1.5,
+        pause_scale=1.35,
+    ),
+    "intimate": NarrationStyle(
+        id="intimate",
+        label="Intimate",
+        description="Close and hushed, as if told to one listener in the dark.",
+        direction=(
+            "INTIMATE STYLE: close-mic, hushed, confiding — told to one listener in the dark. "
+            "Keep the volume low and the pace unhurried; favour tender, wistful and whispered "
+            "directions. Character shifts stay gentle; tension comes from restraint, never volume."
+        ),
+        speed=0.92,
+        stability_shift=0.08,
+        style_shift=-0.1,
+        volume_db=-3.0,
+        pause_scale=1.15,
+    ),
+}
+DEFAULT_NARRATION_STYLE = "documentary"
+assert tuple(NARRATION_STYLES) == NARRATION_STYLE_IDS
+
+
+def narration_style(style_id: str | None) -> NarrationStyle:
+    return NARRATION_STYLES.get(style_id or "", NARRATION_STYLES[DEFAULT_NARRATION_STYLE])
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return round(max(low, min(high, value)), 3)
+
+
+def elevenlabs_performance(emotion: str, style_id: str | None = None) -> dict[str, Any]:
     stability, style = _ELEVENLABS_SETTINGS.get(emotion, _ELEVENLABS_SETTINGS["neutral"])
+    narration = narration_style(style_id)
     return {
-        "stability": stability,
+        "stability": _clamp(stability + narration.stability_shift, 0.0, 1.0),
         "similarity_boost": 0.8,
-        "style": style,
+        "style": _clamp(style + narration.style_shift, 0.0, 1.0),
         "use_speaker_boost": True,
     }
+
+
+def elevenlabs_speed(speed: float, style_id: str | None = None) -> float:
+    # ElevenLabs accepts 0.7–1.2.
+    return _clamp(speed * narration_style(style_id).speed, 0.7, 1.2)
 
 
 def elevenlabs_script(text: str, emotion: str, model: str) -> str:
@@ -593,14 +681,16 @@ _GOOGLE_PERFORMANCE = {
 }
 
 
-def google_audio_config(emotion: str, speed: float = 1.0) -> dict[str, Any]:
+def google_audio_config(
+    emotion: str, speed: float = 1.0, style_id: str | None = None
+) -> dict[str, Any]:
     rate, volume = _GOOGLE_PERFORMANCE.get(emotion, _GOOGLE_PERFORMANCE["neutral"])
-    speaking_rate = max(0.25, min(4.0, speed * rate))
+    narration = narration_style(style_id)
     return {
         "audioEncoding": "MP3",
         "sampleRateHertz": 24000,
-        "speakingRate": round(speaking_rate, 3),
-        "volumeGainDb": volume,
+        "speakingRate": _clamp(speed * rate * narration.speed, 0.25, 4.0),
+        "volumeGainDb": _clamp(volume + narration.volume_db, -96.0, 16.0),
     }
 
 
@@ -626,4 +716,6 @@ def public_tts_config(settings: Settings) -> dict[str, Any]:
     return {
         "default_provider": settings.resolved_tts_provider,
         "providers": providers,
+        "default_narration_style": DEFAULT_NARRATION_STYLE,
+        "narration_styles": [style.public() for style in NARRATION_STYLES.values()],
     }

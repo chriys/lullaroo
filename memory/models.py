@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field, model_validator
 # between providers without losing its casting intent.
 TTS_PROVIDERS = ("elevenlabs", "google_chirp3")
 TTSProvider = Literal["elevenlabs", "google_chirp3"]
+NarrationStyleId = Literal["documentary", "theatrical", "intimate"]
+NARRATION_STYLE_IDS: tuple[str, ...] = ("documentary", "theatrical", "intimate")
 
 VOICE_ARCHETYPES = (
     "warm-female",
@@ -52,6 +54,13 @@ class EpisodeBrief(BaseModel):
         description=(
             "The director's narrator pick, as {\"NARRATOR\": voice id}. Lullaroo renders "
             "every episode with one voice, so any other entry is dropped."
+        ),
+    )
+    narration_style: NarrationStyleId = Field(
+        default="documentary",
+        description=(
+            "How the one narrator performs: documentary (measured, observational), "
+            "theatrical (big character shifts, dramatic pauses) or intimate (close, hushed)."
         ),
     )
     single_narrator: bool = Field(

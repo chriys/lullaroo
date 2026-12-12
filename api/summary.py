@@ -16,6 +16,7 @@ from typing import Any
 from api.genres import get_genre
 from core.logging import get_logger
 from core.voices import (
+    narration_style,
     normalize_provider,
     provider_env,
     provider_label,
@@ -402,6 +403,8 @@ async def build_summary(
             "provider_available": runtime.settings.tts_provider_available(provider),
             "model": values.get("tts_model") or provider_model(provider, runtime.settings),
             "single_narrator": bool(brief.get("single_narrator")),
+            "narration_style": narration_style(brief.get("narration_style")).id,
+            "narration_style_label": narration_style(brief.get("narration_style")).label,
             "note": narration_note,
         }
 

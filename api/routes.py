@@ -392,6 +392,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         title_hint=(body.title_hint or "").strip() or None,
         tts_provider=provider,
         voice_cast=voice_cast,
+        narration_style=body.narration_style,
     )
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"

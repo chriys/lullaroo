@@ -33,9 +33,11 @@ from core.voices import (
     default_narrator_voice,
     elevenlabs_performance,
     elevenlabs_script,
+    elevenlabs_speed,
     emotion_for,
     google_audio_config,
     is_valid_voice,
+    narration_style,
     normalize_provider,
     provider_env,
     provider_label,
@@ -177,7 +179,7 @@ class TTSTool:
         raise TTSRequestError(str(last_error), getattr(last_error, "status", 0))
 
     async def _elevenlabs_speech(
-        self, text: str, voice: str, out_path: Path, direction: str
+        self, text: str, voice: str, out_path: Path, direction: str, style: str | None = None
     ) -> None:
         key = self.settings.elevenlabs_api_key
         if not key:
@@ -189,8 +191,8 @@ class TTSTool:
             "text": elevenlabs_script(text, emotion, model),
             "model_id": model,
             "voice_settings": {
-                **elevenlabs_performance(emotion),
-                "speed": max(0.7, min(1.2, self.settings.tts_speed)),
+                **elevenlabs_performance(emotion, style),
+                "speed": elevenlabs_speed(self.settings.tts_speed, style),
             },
         }
         url = f"{self.settings.elevenlabs_base_url.rstrip('/')}/text-to-speech/{quote(voice, safe='')}"
@@ -222,6 +224,7 @@ class TTSTool:
         voice: str,
         out_path: Path,
         direction: str,
+        style: str | None = None,
     ) -> None:
         key = self.settings.google_tts_api_key
         if not key:
@@ -235,7 +238,7 @@ class TTSTool:
         payload = {
             "input": {"text": text},
             "voice": {"languageCode": locale, "name": voice},
-            "audioConfig": google_audio_config(emotion, self.settings.tts_speed),
+            "audioConfig": google_audio_config(emotion, self.settings.tts_speed, style),
         }
         headers = {"X-Goog-Api-Key": key, "Content-Type": "application/json"}
         url = f"{self.settings.google_tts_base_url.rstrip('/')}/text:synthesize"
@@ -260,11 +263,12 @@ class TTSTool:
         voice: str,
         out_path: Path,
         direction: str,
+        style: str | None = None,
     ) -> None:
         if provider == "google_chirp3":
-            await self._google_speech(text, voice, out_path, direction)
+            await self._google_speech(text, voice, out_path, direction, style)
         else:
-            await self._elevenlabs_speech(text, voice, out_path, direction)
+            await self._elevenlabs_speech(text, voice, out_path, direction, style)
 
     async def _silence(self, directory: Path, seconds: float) -> Path:
         key = max(50, int(round(seconds * 1000)))
@@ -284,6 +288,7 @@ class TTSTool:
         episode_dir: Path,
         provider: str | None = None,
         single_narrator: bool = False,
+        narration_style_id: str | None = None,
     ) -> SynthesisResult:
         provider_id = normalize_provider(
             provider or self.settings.resolved_tts_provider,
@@ -292,6 +297,7 @@ class TTSTool:
         available = self.settings.tts_provider_available(provider_id)
         narrator = default_narrator_voice(provider_id)
         model = provider_model(provider_id, self.settings)
+        style = narration_style(narration_style_id)
 
         audio_dir = episode_dir / "audio"
         segment_dir = audio_dir / "segments"
@@ -320,7 +326,12 @@ class TTSTool:
                 if available:
                     try:
                         await self._speak(
-                            provider_id, chunk, voice, path, segment.direction
+                            provider_id,
+                            chunk,
+                            voice,
+                            path,
+                            segment.direction,
+                            narration_style_id,
                         )
                         synthesized += 1
                     except TTSRequestError as exc:
@@ -331,7 +342,9 @@ class TTSTool:
                     await write_silence(path, estimated, sample_rate=SAMPLE_RATE)
                 chunk_paths.append(path)
                 concat_entries.append((str(path), index, False, estimated))
-            pause_seconds = max(segment.pause_after_ms, 0) / 1000.0
+            pause_seconds = (
+                max(segment.pause_after_ms, 0) / 1000.0 * style.pause_scale
+            )
             if pause_seconds > 0.02:
                 pause_path = await self._silence(silence_dir, pause_seconds)
                 concat_entries.append((str(pause_path), index, True, pause_seconds))

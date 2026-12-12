@@ -194,6 +194,11 @@ export function VoiceView({ episode }: { episode: EpisodeSummary }) {
                     Single narrator
                   </Badge>
                 ) : null}
+                {tts.narration_style_label ? (
+                  <Badge tone="gold" dot={false}>
+                    {tts.narration_style_label}
+                  </Badge>
+                ) : null}
                 {tts.voices.map((voice) => (
                   <Badge key={voice} tone="gold" dot={false}>
                     {voice}

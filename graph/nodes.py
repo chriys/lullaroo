@@ -28,7 +28,7 @@ from agents.base import AgentContext
 from agents.tts_utils import cast_voice_map
 from core.logging import get_logger
 from core.utils import now_iso, word_count
-from core.voices import normalize_provider, provider_label
+from core.voices import narration_style, normalize_provider, provider_label
 from graph.runtime import Runtime
 from graph.state import EpisodeState
 from memory.models import (
@@ -595,7 +595,8 @@ async def voice(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
                 "style_voice_adapter",
                 f"Voice script ready on {provider_label(provider)} · "
                 f"{len(tts.segments)} segments · ~{minutes:.1f} min spoken"
-                + (" · single narrator" if single_narrator else ""),
+                + (" · single narrator" if single_narrator else "")
+                + f" · {narration_style(brief.narration_style).label.lower()} style",
             )
         ],
     }
@@ -610,6 +611,7 @@ async def production(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         episode_dir=episode_dir,
         provider=state.get("tts_provider"),
         single_narrator=bool(_brief(state).single_narrator),
+        narration_style_id=_brief(state).narration_style,
     )
     audio_relative = rt.artifacts.relative(_episode_id(state), result.audio_path)
     narration_source = result.narration_path or result.audio_path

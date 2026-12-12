@@ -21,6 +21,7 @@ import { api, errorMessage } from "@/lib/api";
 import { cn, pluralize } from "@/lib/format";
 import type {
   Formula,
+  NarrationStyleId,
   SeriesCard,
   StudioConfig,
   TTSProviderConfig,
@@ -65,6 +66,7 @@ export function BriefComposer({
 
   const [provider, setProvider] = useState<TTSProviderId>("elevenlabs");
   const [narratorVoice, setNarratorVoice] = useState("");
+  const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>("documentary");
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -110,6 +112,7 @@ export function BriefComposer({
     const providerId = next.tts?.default_provider ?? "elevenlabs";
     setProvider(providerId);
     resetVoice(next, providerId);
+    setNarrationStyle(next.tts?.default_narration_style ?? "documentary");
   }
 
   async function loadConfig() {
@@ -166,6 +169,8 @@ export function BriefComposer({
 
   const providers = config?.tts?.providers ?? [];
   const activeProvider = providers.find((item) => item.id === provider) ?? providers[0] ?? null;
+  const narrationStyles = config?.tts?.narration_styles ?? [];
+  const narrationStyleMeta = narrationStyles.find((item) => item.id === narrationStyle);
   const narratorMeta = activeProvider?.voices.find(
     (voice) => voice.id === narratorVoice,
   );
@@ -220,6 +225,7 @@ export function BriefComposer({
         title_hint: titleHint.trim() || null,
         tts_provider: provider,
         narrator_voice: narratorVoice || null,
+        narration_style: narrationStyle,
       });
       toast({
         title: "Brief accepted.",
@@ -640,7 +646,7 @@ export function BriefComposer({
             <StepHeader
               index="04"
               title="The sound"
-              hint="Pick the narration engine and the one voice that performs the whole episode."
+              hint="Pick the narration engine, the one voice that performs the whole episode, and how it performs."
             />
 
             <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
@@ -713,6 +719,50 @@ export function BriefComposer({
               ) : null}
             </div>
 
+            {narrationStyles.length ? (
+              <div className="mt-5">
+                <p className="font-mono text-[0.5rem] uppercase tracking-[0.16em] text-faint">
+                  Narration style
+                </p>
+                <div className="mt-2 grid gap-2.5 sm:grid-cols-3">
+                  {narrationStyles.map((item) => {
+                    const active = item.id === narrationStyle;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setNarrationStyle(item.id)}
+                        aria-pressed={active}
+                        className={cn(
+                          "rounded-xl border p-3.5 text-left transition-all duration-300",
+                          active
+                            ? "border-amber/40 bg-[linear-gradient(160deg,rgba(233,184,114,0.1),rgba(201,122,82,0.03))]"
+                            : "border-white/[0.07] bg-white/[0.015] hover:border-white/15 hover:bg-white/[0.03]",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[0.82rem] text-cream/90">{item.label}</span>
+                          <span
+                            className={cn(
+                              "grid size-4 shrink-0 place-items-center rounded-full border",
+                              active
+                                ? "border-amber bg-amber text-ink"
+                                : "border-white/15 text-transparent",
+                            )}
+                          >
+                            <Check className="size-2.5" strokeWidth={3} />
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[0.66rem] leading-relaxed text-muted">
+                          {item.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <p className="mt-3 text-[0.64rem] leading-relaxed text-faint">
               One voice narrates the whole episode. The voice director shifts pitch, pace and
               register between characters instead of casting separate voices.
@@ -745,6 +795,7 @@ export function BriefComposer({
                 <p className="mt-1 font-mono text-[0.48rem] uppercase tracking-[0.12em] text-faint">
                   {activeProvider?.short_label ?? "Narrator"} ·{" "}
                   {narratorMeta?.name ?? "default voice"}
+                  {narrationStyleMeta ? ` · ${narrationStyleMeta.label}` : ""}
                 </p>
 
                 <div className="mt-5 rounded-xl border border-white/[0.07] bg-black/25 p-3.5">

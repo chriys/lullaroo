@@ -58,9 +58,19 @@ export interface TTSProviderConfig {
   voices: TTSVoice[];
 }
 
+export type NarrationStyleId = "documentary" | "theatrical" | "intimate";
+
+export interface NarrationStyle {
+  id: NarrationStyleId;
+  label: string;
+  description: string;
+}
+
 export interface TTSConfig {
   default_provider: TTSProviderId;
   providers: TTSProviderConfig[];
+  default_narration_style?: NarrationStyleId;
+  narration_styles?: NarrationStyle[];
 }
 
 export interface EpisodeBrief {
@@ -153,6 +163,8 @@ export interface TTSInfo {
   provider_available?: boolean;
   model?: string;
   single_narrator?: boolean;
+  narration_style?: NarrationStyleId;
+  narration_style_label?: string;
   note?: string;
 }
 
@@ -565,6 +577,7 @@ export interface CreateEpisodeInput {
   title_hint?: string | null;
   tts_provider?: TTSProviderId | null;
   narrator_voice?: string | null;
+  narration_style?: NarrationStyleId;
 }
 
 export interface ResumeInput {

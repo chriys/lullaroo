@@ -7,6 +7,7 @@ from agents.demo import demo_tts_script
 from agents.tts_utils import normalize_tts_script
 from core.voices import (
     default_narrator_voice,
+    narration_style,
     normalize_provider,
     provider_label,
     provider_voices,
@@ -26,7 +27,7 @@ grief, controlled fury, tender disbelief — so the renderer can perform the lin
 read it. You never describe accents, stereotypes or impressions."""
 
 SINGLE_DETAIL = """You are the audio director preparing a script for one narrator, in the
-documentary convention. A single voice performs every role. You preserve every spoken line and
+narration style the brief asks for. A single voice performs every role. You preserve every spoken line and
 the writer's rhythm, split at breath points and merge lines one voice should carry. You separate
 people with direction, never casting: the narrator shifts pitch, pace and register by character
 and emotion. You never describe accents, stereotypes or impressions, and you never assign a
@@ -94,10 +95,12 @@ async def run(
         cast_block = (
             f"- NARRATOR: {narrator} (performs every role in the episode)"
         )
+        style = narration_style(brief.narration_style)
         mode_block = (
             "SINGLE NARRATOR MODE\n"
-            "One narrator performs every role, documentary-style. Every segment uses the "
+            "One narrator performs every role. Every segment uses the "
             f"narrator voice id {narrator}.\n"
+            f"{style.direction}\n"
             "Keep the character name as the speaker label. Separate people through direction "
             "only: add a register cue — \"lower masculine register\", \"lighter feminine "
             "register\", \"neutral register\" — plus the emotion, so pitch, pace and presence "

@@ -34,6 +34,10 @@ class CreateEpisodeRequest(BaseModel):
         max_length=120,
         description="Provider voice id for the one narrator who performs every role.",
     )
+    narration_style: Literal["documentary", "theatrical", "intimate"] = Field(
+        default="documentary",
+        description="How the narrator performs: documentary, theatrical or intimate.",
+    )
 
 
 class ConceptIdeasRequest(BaseModel):
