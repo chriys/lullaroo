@@ -51,6 +51,19 @@ CREATE TABLE IF NOT EXISTS character_bibles (
     data TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS character_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id TEXT NOT NULL,
+    episode_id TEXT,
+    episode_number INTEGER,
+    kind TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    changes TEXT NOT NULL DEFAULT '[]',
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_character_snapshots_series
+    ON character_snapshots(series_id, id);
 CREATE TABLE IF NOT EXISTS episodes (
     id TEXT PRIMARY KEY,
     series_id TEXT NOT NULL DEFAULT 'salt-house',
@@ -459,6 +472,93 @@ class MemoryStore:
             bible.model_dump(),
         )
         return bible
+
+    # ------------------------------------------------- character evolution
+    async def record_character_snapshot(
+        self,
+        series_id: str,
+        bible: CharacterBible,
+        *,
+        kind: str,
+        episode_id: str | None = None,
+        episode_number: int | None = None,
+        changes: list[dict[str, Any]] | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Store the cast as it stands now. ``kind`` is episode, edit or rollback.
+
+        An episode keeps one snapshot: recording it again (a rewrite after the
+        script gate) replaces the earlier one.
+        """
+        created_at = now_iso()
+        async with self._lock:
+            if kind == "episode" and episode_id:
+                await self.conn.execute(
+                    "DELETE FROM character_snapshots WHERE kind = 'episode' AND episode_id = ?",
+                    (episode_id,),
+                )
+            cursor = await self.conn.execute(
+                "INSERT INTO character_snapshots "
+                "(series_id, episode_id, episode_number, kind, note, changes, data, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    series_id,
+                    episode_id,
+                    episode_number,
+                    kind,
+                    note,
+                    _json(changes or []),
+                    _json(bible.model_dump()),
+                    created_at,
+                ),
+            )
+            await self.conn.commit()
+            snapshot_id = cursor.lastrowid
+        snapshot = await self.get_character_snapshot(series_id, int(snapshot_id or 0))
+        assert snapshot is not None
+        return snapshot
+
+    async def list_character_snapshots(self, series_id: str) -> list[dict[str, Any]]:
+        rows = await (
+            await self.conn.execute(
+                "SELECT * FROM character_snapshots WHERE series_id = ? ORDER BY id",
+                (series_id,),
+            )
+        ).fetchall()
+        return [self._decode_snapshot(row) for row in rows]
+
+    async def get_character_snapshot(
+        self, series_id: str, snapshot_id: int
+    ) -> dict[str, Any] | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT * FROM character_snapshots WHERE series_id = ? AND id = ?",
+                (series_id, snapshot_id),
+            )
+        ).fetchone()
+        return self._decode_snapshot(row) if row else None
+
+    async def snapshot_before_episode(
+        self, series_id: str, episode_number: int | None
+    ) -> dict[str, Any] | None:
+        """The latest episode snapshot from an earlier episode: the cast going in."""
+        if not episode_number:
+            return None
+        row = await (
+            await self.conn.execute(
+                "SELECT * FROM character_snapshots WHERE series_id = ? AND kind = 'episode' "
+                "AND episode_number < ? ORDER BY episode_number DESC, id DESC LIMIT 1",
+                (series_id, episode_number),
+            )
+        ).fetchone()
+        return self._decode_snapshot(row) if row else None
+
+    @staticmethod
+    def _decode_snapshot(row: aiosqlite.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["changes"] = json.loads(data.get("changes") or "[]")
+        data["data"] = CharacterBible.model_validate(json.loads(data["data"])).model_dump()
+        return data
 
     def _write_bibles(
         self, series_id: str, bible: SeriesBible, characters: CharacterBible

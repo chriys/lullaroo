@@ -14,6 +14,7 @@ from langgraph.types import interrupt
 
 from agents import (
     animation_composer,
+    character_chronicler,
     character_keeper,
     continuity_checker,
     engagement_optimizer,
@@ -181,7 +182,12 @@ async def prepare(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     brief = _brief(state)
     series_id = _series_id(state)
     series = await rt.store.get_series_bible(series_id)
-    characters = await rt.store.get_character_bible(series_id)
+    override = state.get("character_bible_override")
+    characters = (
+        CharacterBible.model_validate(override)
+        if override
+        else await rt.store.get_character_bible(series_id)
+    )
     history = await rt.store.recent_history(4, series_id=series_id)
     engine = "demo engine" if rt.settings.is_demo else rt.settings.llm_name
     return {
@@ -371,6 +377,11 @@ async def character_bible(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         characters=_characters(state),
         outline_markdown=state.get("outline_markdown", ""),
     )
+    # The keeper rewrites the whole bible; the evolution record is the studio's, not its.
+    previous = _characters(state).character_map()
+    for character in characters.characters:
+        if character.id in previous:
+            character.history = previous[character.id].history
     saved = await rt.store.save_character_bible(_series_id(state), characters)
     voices = [character.voice for character in saved.characters]
     duplicate = len(voices) != len(set(voices))
@@ -552,6 +563,44 @@ async def script_gate(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         messages.append(log("script_gate", f"Director's note: {notes}", "human"))
     updates["logs"] = messages
     return updates
+
+
+async def chronicle(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
+    characters = _characters(state)
+    episode_number = state.get("episode_number")
+    evolution = await character_chronicler.run(
+        _agent_ctx(rt),
+        series=_series(state),
+        characters=characters,
+        script=state.get("polished_script", ""),
+        episode_number=episode_number,
+    )
+    updated = character_chronicler.apply_evolution(characters, evolution, episode_number)
+    series_id = _series_id(state)
+    saved = await rt.store.save_character_bible(series_id, updated)
+    changes = [change.model_dump() for change in evolution.changes]
+    await rt.store.record_character_snapshot(
+        series_id,
+        saved,
+        kind="episode",
+        episode_id=_episode_id(state),
+        episode_number=episode_number,
+        changes=changes,
+        note=state.get("title", ""),
+    )
+    return {
+        "character_bible": saved.model_dump(),
+        "character_changes": changes,
+        "status": "running",
+        "stage": "voice",
+        "logs": [
+            log(
+                "character_chronicler",
+                f"Character evolution recorded · {len(changes)} of "
+                f"{len(saved.characters)} character(s) moved",
+            )
+        ],
+    }
 
 
 # ------------------------------------------------------------------ production

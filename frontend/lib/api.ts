@@ -1,6 +1,9 @@
 import type {
   BiblesResponse,
   CharacterBible,
+  CharacterEditInput,
+  CharacterEvolution,
+  CharacterSnapshot,
   ConceptIdeasInput,
   CreateEpisodeInput,
   EpisodeCard,
@@ -173,6 +176,29 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+
+  characterEvolution: (seriesId: string) =>
+    request<CharacterEvolution>(
+      `/series/${encodeURIComponent(seriesId)}/characters/evolution`,
+    ),
+
+  rollbackCharacters: (seriesId: string, snapshotId: number) =>
+    request<{ characters: CharacterBible; snapshot: CharacterSnapshot }>(
+      `/series/${encodeURIComponent(seriesId)}/characters/rollback`,
+      { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId }) },
+    ),
+
+  editCharacter: (seriesId: string, characterId: string, body: CharacterEditInput) =>
+    request<{ characters: CharacterBible; snapshot: CharacterSnapshot }>(
+      `/series/${encodeURIComponent(seriesId)}/characters/${encodeURIComponent(characterId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
+
+  rerunEpisode: (episodeId: string, snapshotId?: number | null) =>
+    request<{ id: string; rerun_of: string; snapshot_id: number | null }>(
+      `/episodes/${encodeURIComponent(episodeId)}/rerun`,
+      { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId ?? null }) },
+    ),
 
   saveCharacterBible: (seriesId: string, body: CharacterBible) =>
     request<CharacterBible>(

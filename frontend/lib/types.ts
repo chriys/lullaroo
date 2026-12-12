@@ -554,12 +554,51 @@ export interface Character {
   relationships: Record<string, string>;
   arc_state: string;
   visual_prompt: string;
+  history?: string[];
 }
 
 export interface CharacterBible {
   characters: Character[];
   dynamics: string[];
   updated_at: string;
+}
+
+export interface CharacterChange {
+  character_id: string;
+  summary: string;
+  arc_state: string;
+  relationships: Record<string, string>;
+  revealed: string[];
+}
+
+export type CharacterSnapshotKind = "episode" | "edit" | "rollback";
+
+export interface CharacterSnapshot {
+  id: number;
+  series_id: string;
+  episode_id: string | null;
+  episode_number: number | null;
+  kind: CharacterSnapshotKind;
+  note: string;
+  changes: CharacterChange[];
+  data: CharacterBible;
+  created_at: string;
+}
+
+export interface CharacterEvolution {
+  series_id: string;
+  characters: CharacterBible;
+  snapshots: CharacterSnapshot[];
+  count: number;
+}
+
+export interface CharacterEditInput {
+  arc_state?: string;
+  desire?: string;
+  fear?: string;
+  secret?: string;
+  relationships?: Record<string, string>;
+  note?: string;
 }
 
 export interface BiblesResponse {

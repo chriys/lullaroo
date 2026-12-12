@@ -13,6 +13,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { CoverArt } from "@/components/episodes/CoverArt";
+import { CharacterEvolution } from "@/components/series/CharacterEvolution";
 import { SeriesEpisodes } from "@/components/series/SeriesEpisodes";
 import { SeriesStatusActions } from "@/components/series/SeriesStatusActions";
 import { Badge } from "@/components/ui/Badge";
@@ -256,6 +257,8 @@ export default async function SeriesPage({ params }: { params: PageParams }) {
               </p>
             )}
           </section>
+
+          <CharacterEvolution seriesId={series.id} />
         </div>
 
         <aside className="space-y-4">

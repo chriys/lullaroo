@@ -107,6 +107,34 @@ class Character(BaseModel):
     )
     arc_state: str = Field(default="", description="where this character stands right now")
     visual_prompt: str = Field(default="", description="reusable look description for image generation")
+    history: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Episode-by-episode evolution, oldest first, e.g. 'Ep 3: learns the letter is "
+            "forged'. Maintained by the studio — writers read it, never rewrite it."
+        ),
+    )
+
+
+CHARACTER_HISTORY_LIMIT = 8
+
+
+class CharacterChange(BaseModel):
+    """How one character moved during one episode."""
+
+    character_id: str
+    summary: str = Field(description="one sentence: what changed for them in this episode")
+    arc_state: str = Field(default="", description="where they stand at the END of the episode")
+    relationships: dict[str, str] = Field(
+        default_factory=dict, description="other character id → updated one-line dynamic"
+    )
+    revealed: list[str] = Field(
+        default_factory=list, description="secrets or facts about them revealed on air"
+    )
+
+
+class CharacterEvolution(BaseModel):
+    changes: list[CharacterChange] = Field(default_factory=list)
 
 
 class CharacterBible(BaseModel):

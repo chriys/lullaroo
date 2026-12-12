@@ -25,7 +25,10 @@ from api.schemas import (
     ConceptIdeasRequest,
     CreateEpisodeRequest,
     CreateSeriesRequest,
+    EditCharacterRequest,
+    RerunEpisodeRequest,
     ResumeRequest,
+    RollbackCharactersRequest,
     UpdateSeriesRequest,
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
@@ -39,6 +42,7 @@ from core.voices import (
 from graph.runner import TERMINAL_STATUSES, RunConflict
 from graph.state import EpisodeState
 from memory.models import (
+    CHARACTER_HISTORY_LIMIT,
     CharacterBible,
     EpisodeBrief,
     SeriesBible,
@@ -376,11 +380,9 @@ def _narrator_cast(provider: str, narrator_voice: str | None) -> dict[str, str]:
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
     runtime = _runtime(request)
-    manager = _manager(request)
     series_id = body.series_id or DEFAULT_SERIES_ID
     series_record = await _require_series(request, series_id)
     series_id = series_record["id"]
-    series_bible = await runtime.store.get_series_bible(series_id)
     provider = body.tts_provider or runtime.settings.resolved_tts_provider
     voice_cast = _narrator_cast(provider, body.narrator_voice)
     brief = EpisodeBrief(
@@ -394,6 +396,20 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         voice_cast=voice_cast,
         narration_style=body.narration_style,
     )
+    return await _launch_episode(request, series_id=series_id, brief=brief)
+
+
+async def _launch_episode(
+    request: Request,
+    *,
+    series_id: str,
+    brief: EpisodeBrief,
+    extra_state: dict[str, Any] | None = None,
+    note: str = "",
+) -> dict[str, Any]:
+    runtime = _runtime(request)
+    manager = _manager(request)
+    series_bible = await runtime.store.get_series_bible(series_id)
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"
     row = await runtime.store.create_episode(
@@ -422,9 +438,11 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
                 "message": (
                     f"Brief received for {series_bible.title} · {brief.formula} · "
                     f"{brief.target_length_minutes} min target"
+                    + (f" · {note}" if note else "")
                 ),
             }
         ],
+        **(extra_state or {}),
     }
     try:
         await manager.start(episode_id, initial)
@@ -649,6 +667,127 @@ async def put_character_bible_legacy(
     record = await _require_series(request, series_id)
     saved = await _runtime(request).store.save_character_bible(record["id"], body)
     return saved.model_dump()
+
+
+# ------------------------------------------------------- character evolution
+def _snapshot_label(snapshot: dict[str, Any]) -> str:
+    if snapshot.get("episode_number"):
+        return f"Ep {snapshot['episode_number']}"
+    return f"snapshot #{snapshot['id']}"
+
+
+@router.get("/series/{series_id}/characters/evolution")
+async def character_evolution(request: Request, series_id: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    store = _runtime(request).store
+    current = await store.get_character_bible(record["id"])
+    snapshots = await store.list_character_snapshots(record["id"])
+    return {
+        "series_id": record["id"],
+        "characters": current.model_dump(),
+        "snapshots": snapshots,
+        "count": len(snapshots),
+    }
+
+
+@router.post("/series/{series_id}/characters/rollback")
+async def rollback_characters(
+    request: Request, series_id: str, body: RollbackCharactersRequest
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    store = _runtime(request).store
+    snapshot = await store.get_character_snapshot(record["id"], body.snapshot_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Character snapshot not found")
+    restored = CharacterBible.model_validate(snapshot["data"])
+    saved = await store.save_character_bible(record["id"], restored)
+    rollback = await store.record_character_snapshot(
+        record["id"],
+        saved,
+        kind="rollback",
+        note=f"Rolled back to {_snapshot_label(snapshot)}",
+    )
+    return {"characters": saved.model_dump(), "snapshot": rollback}
+
+
+@router.patch("/series/{series_id}/characters/{character_id}")
+async def edit_character(
+    request: Request, series_id: str, character_id: str, body: EditCharacterRequest
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    store = _runtime(request).store
+    bible = await store.get_character_bible(record["id"])
+    by_id = bible.character_map()
+    character = by_id.get(character_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail="Character not found")
+
+    changed: list[str] = []
+    for field in ("arc_state", "desire", "fear", "secret"):
+        value = getattr(body, field)
+        if value is not None and value.strip() != getattr(character, field):
+            setattr(character, field, value.strip())
+            changed.append(field.replace("_", " "))
+    for other, dynamic in (body.relationships or {}).items():
+        if other not in by_id or other == character_id:
+            raise HTTPException(status_code=400, detail=f"Unknown character '{other}'")
+        if dynamic.strip() and character.relationships.get(other) != dynamic.strip():
+            character.relationships[other] = dynamic.strip()
+            changed.append(f"relationship with {by_id[other].name}")
+    if not changed:
+        raise HTTPException(status_code=400, detail="Nothing changed")
+
+    note = body.note.strip()
+    summary = f"Director edit: {', '.join(changed)}" + (f" — {note}" if note else "") + "."
+    character.history = (character.history + [summary])[-CHARACTER_HISTORY_LIMIT:]
+    saved = await store.save_character_bible(record["id"], bible)
+    snapshot = await store.record_character_snapshot(
+        record["id"],
+        saved,
+        kind="edit",
+        changes=[
+            {
+                "character_id": character_id,
+                "summary": summary,
+                "arc_state": character.arc_state,
+                "relationships": body.relationships or {},
+                "revealed": [],
+            }
+        ],
+        note=f"Edited {character.name}",
+    )
+    return {"characters": saved.model_dump(), "snapshot": snapshot}
+
+
+@router.post("/episodes/{episode_id}/rerun", status_code=202)
+async def rerun_episode(
+    request: Request, episode_id: str, body: RerunEpisodeRequest
+) -> dict[str, Any]:
+    """Produce the episode again from a chosen cast state, as a new episode."""
+    original = await _require_episode(request, episode_id)
+    series_id = original.get("series_id") or DEFAULT_SERIES_ID
+    await _require_series(request, series_id)
+    store = _runtime(request).store
+    if body.snapshot_id is not None:
+        snapshot = await store.get_character_snapshot(series_id, body.snapshot_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="Character snapshot not found")
+    else:
+        snapshot = await store.snapshot_before_episode(
+            series_id, original.get("episode_number")
+        )
+    brief = EpisodeBrief.model_validate(original.get("brief") or {})
+    base_title = original.get("title") or brief.title_hint or "Untitled episode"
+    brief.title_hint = f"{base_title} (re-run)"[:120]
+    extra: dict[str, Any] = {}
+    note = f"re-run of {episode_id} from the current cast"
+    if snapshot is not None:
+        extra["character_bible_override"] = snapshot["data"]
+        note = f"re-run of {episode_id} from the cast at {_snapshot_label(snapshot)}"
+    launched = await _launch_episode(
+        request, series_id=series_id, brief=brief, extra_state=extra, note=note
+    )
+    return {**launched, "rerun_of": episode_id, "snapshot_id": snapshot["id"] if snapshot else None}
 
 
 # --------------------------------------------------------------------- misc

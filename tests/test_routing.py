@@ -72,8 +72,8 @@ def test_quality_loop_and_cap() -> None:
 
 
 def test_script_gate_actions() -> None:
-    assert after_script_gate({"gate_decision": "approve"}) == "voice"
-    assert after_script_gate({"gate_decision": "edit"}) == "voice"
+    assert after_script_gate({"gate_decision": "approve"}) == "chronicle"
+    assert after_script_gate({"gate_decision": "edit"}) == "chronicle"
     assert after_script_gate({"gate_decision": "regenerate"}) == "script_writer"
     assert after_script_gate({"gate_decision": "reject"}) == "cancelled"
 

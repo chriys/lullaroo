@@ -19,6 +19,9 @@ class EpisodeState(TypedDict, total=False):
     title: str
     series_bible: dict[str, Any]
     character_bible: dict[str, Any]
+    # Re-runs start from a chosen snapshot instead of the series' current bible.
+    character_bible_override: dict[str, Any]
+    character_changes: list[dict[str, Any]]
     history: list[dict[str, Any]]
 
     # outline loop

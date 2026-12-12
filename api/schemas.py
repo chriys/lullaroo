@@ -65,6 +65,30 @@ class UpdateSeriesRequest(BaseModel):
     release_cadence: str | None = Field(default=None, max_length=80)
 
 
+class RollbackCharactersRequest(BaseModel):
+    snapshot_id: int = Field(ge=1)
+
+
+class EditCharacterRequest(BaseModel):
+    arc_state: str | None = Field(default=None, max_length=2000)
+    desire: str | None = Field(default=None, max_length=1000)
+    fear: str | None = Field(default=None, max_length=1000)
+    secret: str | None = Field(default=None, max_length=1000)
+    relationships: dict[str, str] | None = Field(default=None, max_length=32)
+    note: str = Field(default="", max_length=500, description="Why the director made the change")
+
+
+class RerunEpisodeRequest(BaseModel):
+    snapshot_id: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Character snapshot to start from. Defaults to the cast as it stood going into "
+            "the original episode."
+        ),
+    )
+
+
 class ResumeRequest(BaseModel):
     action: GateAction = "approve"
     content: str | None = Field(default=None, max_length=200_000)

@@ -52,7 +52,7 @@ def after_script_gate(state: EpisodeState) -> str:
         return "cancelled"
     if action == "regenerate":
         return "script_writer"
-    return "voice"
+    return "chronicle"
 
 
 def after_media_gate(state: EpisodeState) -> str:
