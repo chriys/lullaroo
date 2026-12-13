@@ -65,6 +65,31 @@ class UpdateSeriesRequest(BaseModel):
     release_cadence: str | None = Field(default=None, max_length=80)
 
 
+class PronunciationRequest(BaseModel):
+    say_as: str = Field(min_length=1, max_length=160, description="plain respelling, e.g. 'Thorn'")
+    note: str = Field(default="", max_length=300)
+
+
+class PronunciationLockRequest(BaseModel):
+    locked: bool
+
+
+class PronunciationPreviewRequest(BaseModel):
+    term: str = Field(min_length=1, max_length=80)
+    say_as: str | None = Field(
+        default=None,
+        max_length=160,
+        description="Respelling to try. Defaults to the saved entry, then the plain word.",
+    )
+    sample: str | None = Field(
+        default=None,
+        max_length=300,
+        description="Sentence to read; defaults to the term on its own.",
+    )
+    tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None
+    narrator_voice: str | None = Field(default=None, max_length=120)
+
+
 class RollbackCharactersRequest(BaseModel):
     snapshot_id: int = Field(ge=1)
 

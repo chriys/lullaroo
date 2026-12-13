@@ -661,6 +661,7 @@ async def production(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         provider=state.get("tts_provider"),
         single_narrator=bool(_brief(state).single_narrator),
         narration_style_id=_brief(state).narration_style,
+        pronunciations=await rt.store.pronunciation_map(_series_id(state)),
     )
     audio_relative = rt.artifacts.relative(_episode_id(state), result.audio_path)
     narration_source = result.narration_path or result.audio_path
@@ -689,7 +690,12 @@ async def production(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         "logs": [
             log(
                 "production_adapter",
-                message,
+                message
+                + (
+                    f" · {result.pronounced} word(s) said per the pronunciation lexicon"
+                    if result.pronounced
+                    else ""
+                ),
                 "warn" if result.note else "info",
             )
         ],

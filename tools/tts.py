@@ -29,6 +29,7 @@ import httpx
 
 from core.config import Settings
 from core.logging import get_logger
+from core.pronunciation import apply_pronunciations
 from core.voices import (
     default_narrator_voice,
     elevenlabs_performance,
@@ -79,6 +80,7 @@ class SynthesisResult:
     provider: str = ""
     model: str = ""
     narration_path: Path | None = None
+    pronounced: int = 0
 
 
 def sanitize_for_speech(text: str) -> str:
@@ -270,6 +272,38 @@ class TTSTool:
         else:
             await self._elevenlabs_speech(text, voice, out_path, direction, style)
 
+    async def preview(
+        self,
+        *,
+        text: str,
+        out_path: Path,
+        provider: str | None = None,
+        voice: str | None = None,
+        narration_style_id: str | None = None,
+        pronunciations: dict[str, str] | None = None,
+    ) -> str:
+        """Speak a short sample so the director can hear a pronunciation.
+
+        Returns the exact text sent to the provider.
+        """
+        provider_id = normalize_provider(
+            provider or self.settings.resolved_tts_provider,
+            self.settings.resolved_tts_provider,
+        )
+        if not self.settings.tts_provider_available(provider_id):
+            raise TTSRequestError(f"{provider_label(provider_id)} has no API key", 401)
+        spoken, _ = apply_pronunciations(text, pronunciations or {})
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        await self._speak(
+            provider_id,
+            spoken,
+            voice or default_narrator_voice(provider_id),
+            out_path,
+            "",
+            narration_style_id,
+        )
+        return spoken
+
     async def _silence(self, directory: Path, seconds: float) -> Path:
         key = max(50, int(round(seconds * 1000)))
         if key not in self._silence_cache:
@@ -289,6 +323,7 @@ class TTSTool:
         provider: str | None = None,
         single_narrator: bool = False,
         narration_style_id: str | None = None,
+        pronunciations: dict[str, str] | None = None,
     ) -> SynthesisResult:
         provider_id = normalize_provider(
             provider or self.settings.resolved_tts_provider,
@@ -310,6 +345,7 @@ class TTSTool:
         segment_meta: list[dict] = []
         failures = 0
         synthesized = 0
+        pronounced = 0
 
         lead_path = await self._silence(silence_dir, LEAD_IN)
         concat_entries.append((str(lead_path), None, False, LEAD_IN))
@@ -324,10 +360,12 @@ class TTSTool:
                 path = segment_dir / f"seg-{index:03d}-{chunk_index:02d}.mp3"
                 estimated = estimate_seconds(chunk)
                 if available:
+                    spoken, swaps = apply_pronunciations(chunk, pronunciations or {})
+                    pronounced += swaps
                     try:
                         await self._speak(
                             provider_id,
-                            chunk,
+                            spoken,
                             voice,
                             path,
                             segment.direction,
@@ -459,4 +497,5 @@ class TTSTool:
             note=note,
             provider=provider_id,
             model=model,
+            pronounced=pronounced,
         )

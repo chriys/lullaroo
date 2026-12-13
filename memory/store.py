@@ -23,9 +23,10 @@ import aiosqlite
 
 from core.config import ROOT, Settings
 from core.logging import get_logger
+from core.pronunciation import term_key
 from core.utils import now_iso, slugify
 from core.voices import archetype_for
-from memory.models import CharacterBible, SeriesBible
+from memory.models import CharacterBible, PronunciationEntry, SeriesBible
 
 logger = get_logger("lullaroo.memory")
 
@@ -64,6 +65,16 @@ CREATE TABLE IF NOT EXISTS character_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_character_snapshots_series
     ON character_snapshots(series_id, id);
+CREATE TABLE IF NOT EXISTS pronunciations (
+    series_id TEXT NOT NULL,
+    term_key TEXT NOT NULL,
+    term TEXT NOT NULL,
+    say_as TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    locked INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (series_id, term_key)
+);
 CREATE TABLE IF NOT EXISTS episodes (
     id TEXT PRIMARY KEY,
     series_id TEXT NOT NULL DEFAULT 'salt-house',
@@ -126,6 +137,14 @@ EPISODE_FIELDS = {
     "usage",
 }
 JSON_EPISODE_FIELDS = {"brief", "usage"}
+
+
+class PronunciationLocked(Exception):
+    """A locked pronunciation was asked to change; locked entries never do."""
+
+    def __init__(self, term: str) -> None:
+        super().__init__(f"'{term}' is locked. Unlock it before changing it.")
+        self.term = term
 
 
 def _json(value: Any) -> str:
@@ -472,6 +491,101 @@ class MemoryStore:
             bible.model_dump(),
         )
         return bible
+
+    # ------------------------------------------------------ pronunciations
+    async def list_pronunciations(self, series_id: str) -> list[PronunciationEntry]:
+        rows = await (
+            await self.conn.execute(
+                "SELECT * FROM pronunciations WHERE series_id = ? ORDER BY term COLLATE NOCASE",
+                (series_id,),
+            )
+        ).fetchall()
+        return [self._decode_pronunciation(row) for row in rows]
+
+    async def get_pronunciation(self, series_id: str, term: str) -> PronunciationEntry | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT * FROM pronunciations WHERE series_id = ? AND term_key = ?",
+                (series_id, term_key(term)),
+            )
+        ).fetchone()
+        return self._decode_pronunciation(row) if row else None
+
+    async def pronunciation_map(self, series_id: str) -> dict[str, str]:
+        """term → say_as for rendering, locked and trial entries alike."""
+        return {entry.term: entry.say_as for entry in await self.list_pronunciations(series_id)}
+
+    async def save_pronunciation(
+        self, series_id: str, term: str, say_as: str, note: str = ""
+    ) -> PronunciationEntry:
+        """Create or change an entry. A locked entry never changes."""
+        clean_term = " ".join(term.split())
+        clean_say = " ".join(say_as.split())
+        if not term_key(clean_term) or not clean_say:
+            raise ValueError("A pronunciation needs a term and how to say it")
+        async with self._lock:
+            row = await (
+                await self.conn.execute(
+                    "SELECT locked FROM pronunciations WHERE series_id = ? AND term_key = ?",
+                    (series_id, term_key(clean_term)),
+                )
+            ).fetchone()
+            if row and row["locked"]:
+                raise PronunciationLocked(clean_term)
+            await self.conn.execute(
+                "INSERT INTO pronunciations "
+                "(series_id, term_key, term, say_as, note, locked, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?) ON CONFLICT(series_id, term_key) DO UPDATE SET "
+                "say_as = excluded.say_as, note = excluded.note, "
+                "updated_at = excluded.updated_at",
+                (series_id, term_key(clean_term), clean_term, clean_say, note.strip(), now_iso()),
+            )
+            await self.conn.commit()
+        saved = await self.get_pronunciation(series_id, clean_term)
+        assert saved is not None
+        return saved
+
+    async def set_pronunciation_lock(
+        self, series_id: str, term: str, locked: bool
+    ) -> PronunciationEntry | None:
+        async with self._lock:
+            await self.conn.execute(
+                "UPDATE pronunciations SET locked = ?, updated_at = ? "
+                "WHERE series_id = ? AND term_key = ?",
+                (int(locked), now_iso(), series_id, term_key(term)),
+            )
+            await self.conn.commit()
+        return await self.get_pronunciation(series_id, term)
+
+    async def delete_pronunciation(self, series_id: str, term: str) -> bool:
+        """Remove an entry. A locked entry is never deleted."""
+        async with self._lock:
+            row = await (
+                await self.conn.execute(
+                    "SELECT locked FROM pronunciations WHERE series_id = ? AND term_key = ?",
+                    (series_id, term_key(term)),
+                )
+            ).fetchone()
+            if row is None:
+                return False
+            if row["locked"]:
+                raise PronunciationLocked(term)
+            await self.conn.execute(
+                "DELETE FROM pronunciations WHERE series_id = ? AND term_key = ?",
+                (series_id, term_key(term)),
+            )
+            await self.conn.commit()
+        return True
+
+    @staticmethod
+    def _decode_pronunciation(row: aiosqlite.Row) -> PronunciationEntry:
+        return PronunciationEntry(
+            term=row["term"],
+            say_as=row["say_as"],
+            note=row["note"],
+            locked=bool(row["locked"]),
+            updated_at=row["updated_at"],
+        )
 
     # ------------------------------------------------- character evolution
     async def record_character_snapshot(

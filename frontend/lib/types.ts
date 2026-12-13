@@ -571,6 +571,14 @@ export interface CharacterChange {
   revealed: string[];
 }
 
+export interface PronunciationEntry {
+  term: string;
+  say_as: string;
+  note: string;
+  locked: boolean;
+  updated_at: string;
+}
+
 export type CharacterSnapshotKind = "episode" | "edit" | "rollback";
 
 export interface CharacterSnapshot {

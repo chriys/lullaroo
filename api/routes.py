@@ -12,10 +12,11 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from agents import concept_strategist
 from agents.base import AgentContext
@@ -26,6 +27,9 @@ from api.schemas import (
     CreateEpisodeRequest,
     CreateSeriesRequest,
     EditCharacterRequest,
+    PronunciationLockRequest,
+    PronunciationPreviewRequest,
+    PronunciationRequest,
     RerunEpisodeRequest,
     ResumeRequest,
     RollbackCharactersRequest,
@@ -47,7 +51,8 @@ from memory.models import (
     EpisodeBrief,
     SeriesBible,
 )
-from memory.store import DEFAULT_SERIES_ID
+from memory.store import DEFAULT_SERIES_ID, PronunciationLocked
+from tools.tts import TTSRequestError
 
 router = APIRouter(prefix="/api")
 
@@ -667,6 +672,94 @@ async def put_character_bible_legacy(
     record = await _require_series(request, series_id)
     saved = await _runtime(request).store.save_character_bible(record["id"], body)
     return saved.model_dump()
+
+
+# ------------------------------------------------------------ pronunciation
+@router.get("/series/{series_id}/pronunciations")
+async def list_pronunciations(request: Request, series_id: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    entries = await _runtime(request).store.list_pronunciations(record["id"])
+    return {"pronunciations": [entry.model_dump() for entry in entries], "count": len(entries)}
+
+
+@router.put("/series/{series_id}/pronunciations/{term}")
+async def save_pronunciation(
+    request: Request, series_id: str, term: str, body: PronunciationRequest
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    if len(term) > 80:
+        raise HTTPException(status_code=400, detail="Term is too long")
+    try:
+        entry = await _runtime(request).store.save_pronunciation(
+            record["id"], term, body.say_as, body.note
+        )
+    except PronunciationLocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return entry.model_dump()
+
+
+@router.post("/series/{series_id}/pronunciations/{term}/lock")
+async def lock_pronunciation(
+    request: Request, series_id: str, term: str, body: PronunciationLockRequest
+) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    entry = await _runtime(request).store.set_pronunciation_lock(
+        record["id"], term, body.locked
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Pronunciation not found")
+    return entry.model_dump()
+
+
+@router.delete("/series/{series_id}/pronunciations/{term}")
+async def delete_pronunciation(request: Request, series_id: str, term: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    try:
+        deleted = await _runtime(request).store.delete_pronunciation(record["id"], term)
+    except PronunciationLocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Pronunciation not found")
+    return {"ok": True}
+
+
+@router.post("/series/{series_id}/pronunciations/preview")
+async def preview_pronunciation(
+    request: Request, series_id: str, body: PronunciationPreviewRequest
+) -> Response:
+    """Speak a short sample with a candidate respelling (uses a few voice credits)."""
+    record = await _require_series(request, series_id)
+    runtime = _runtime(request)
+    provider = body.tts_provider or runtime.settings.resolved_tts_provider
+    voice = _narrator_cast(provider, body.narrator_voice).get("NARRATOR")
+    lexicon = await runtime.store.pronunciation_map(record["id"])
+    if body.say_as and body.say_as.strip():
+        lexicon = {
+            key: value for key, value in lexicon.items() if key.casefold() != body.term.casefold()
+        }
+        lexicon[body.term] = body.say_as.strip()
+    sample = (body.sample or "").strip() or body.term
+    out_path = runtime.settings.resolved_data_dir / "previews" / f"{uuid4().hex}.mp3"
+    try:
+        spoken = await runtime.tts.preview(
+            text=sample,
+            out_path=out_path,
+            provider=provider,
+            voice=voice,
+            pronunciations=lexicon,
+        )
+        audio = out_path.read_bytes()
+    except TTSRequestError as exc:
+        raise HTTPException(status_code=502, detail=f"Preview failed: {exc}") from exc
+    finally:
+        out_path.unlink(missing_ok=True)
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"X-Spoken-Text": quote(spoken), "Cache-Control": "no-store"},
+    )
 
 
 # ------------------------------------------------------- character evolution

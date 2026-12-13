@@ -6,6 +6,7 @@ import type {
   CharacterSnapshot,
   ConceptIdeasInput,
   CreateEpisodeInput,
+  PronunciationEntry,
   EpisodeCard,
   EpisodeSummary,
   GenreEngine,
@@ -199,6 +200,62 @@ export const api = {
       `/episodes/${encodeURIComponent(episodeId)}/rerun`,
       { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId ?? null }) },
     ),
+
+  pronunciations: (seriesId: string) =>
+    request<{ pronunciations: PronunciationEntry[]; count: number }>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations`,
+    ),
+
+  savePronunciation: (seriesId: string, term: string, sayAs: string, note = "") =>
+    request<PronunciationEntry>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/${encodeURIComponent(term)}`,
+      { method: "PUT", body: JSON.stringify({ say_as: sayAs, note }) },
+    ),
+
+  lockPronunciation: (seriesId: string, term: string, locked: boolean) =>
+    request<PronunciationEntry>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/${encodeURIComponent(term)}/lock`,
+      { method: "POST", body: JSON.stringify({ locked }) },
+    ),
+
+  deletePronunciation: (seriesId: string, term: string) =>
+    request<{ ok: boolean }>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/${encodeURIComponent(term)}`,
+      { method: "DELETE" },
+    ),
+
+  /** Speak a sample; resolves to a playable blob URL and the exact text sent to the voice. */
+  previewPronunciation: async (
+    seriesId: string,
+    body: { term: string; say_as?: string; sample?: string },
+  ): Promise<{ url: string; spoken: string }> => {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${API_BASE}/series/${encodeURIComponent(seriesId)}/pronunciations/preview`,
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+    } catch {
+      throw new ApiError(0, "The studio engine is unreachable. Start the FastAPI server on port 8000.");
+    }
+    if (!response.ok) {
+      let detail = `Preview failed (${response.status})`;
+      try {
+        const payload = await response.json();
+        if (typeof payload?.detail === "string") detail = payload.detail;
+      } catch {
+        // keep the generic message
+      }
+      throw new ApiError(response.status, detail);
+    }
+    const spoken = decodeURIComponent(response.headers.get("X-Spoken-Text") ?? "");
+    return { url: URL.createObjectURL(await response.blob()), spoken };
+  },
 
   saveCharacterBible: (seriesId: string, body: CharacterBible) =>
     request<CharacterBible>(

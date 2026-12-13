@@ -119,6 +119,19 @@ class Character(BaseModel):
 CHARACTER_HISTORY_LIMIT = 8
 
 
+class PronunciationEntry(BaseModel):
+    """How the narrator must say one word or name in a series."""
+
+    term: str = Field(description="the word as written in scripts, e.g. 'Thorne'")
+    say_as: str = Field(description="plain respelling the voice reads, e.g. 'Thorn'")
+    note: str = ""
+    locked: bool = Field(
+        default=False,
+        description="Locked once the pronunciation is right: it can no longer change.",
+    )
+    updated_at: str = ""
+
+
 class CharacterChange(BaseModel):
     """How one character moved during one episode."""
 
