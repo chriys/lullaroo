@@ -74,6 +74,14 @@ class PronunciationLockRequest(BaseModel):
     locked: bool
 
 
+class PronunciationSuggestRequest(BaseModel):
+    episode_id: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Episode whose script to scan; defaults to the series' latest script.",
+    )
+
+
 class PronunciationPreviewRequest(BaseModel):
     term: str = Field(min_length=1, max_length=80)
     say_as: str | None = Field(

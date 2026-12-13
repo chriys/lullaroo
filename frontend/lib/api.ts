@@ -218,6 +218,18 @@ export const api = {
       { method: "POST", body: JSON.stringify({ locked }) },
     ),
 
+  acceptPronunciation: (seriesId: string, term: string) =>
+    request<PronunciationEntry>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/${encodeURIComponent(term)}/accept`,
+      { method: "POST" },
+    ),
+
+  suggestPronunciations: (seriesId: string, episodeId?: string) =>
+    request<{ episode_id: string; added: PronunciationEntry[]; count: number }>(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/suggest`,
+      { method: "POST", body: JSON.stringify({ episode_id: episodeId ?? null }) },
+    ),
+
   deletePronunciation: (seriesId: string, term: string) =>
     request<{ ok: boolean }>(
       `/series/${encodeURIComponent(seriesId)}/pronunciations/${encodeURIComponent(term)}`,

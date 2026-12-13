@@ -20,6 +20,7 @@ from agents import (
     engagement_optimizer,
     episode_plotter,
     outline_critic,
+    pronunciation_scout,
     quality_critic,
     script_writer,
     series_architect,
@@ -601,6 +602,34 @@ async def chronicle(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
             )
         ],
     }
+
+
+async def pronounce(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
+    """Suggest respellings for risky words. Never blocks or fails the episode."""
+    series_id = _series_id(state)
+    try:
+        suggestions = await pronunciation_scout.run(
+            _agent_ctx(rt),
+            series=_series(state),
+            characters=_characters(state),
+            script=state.get("polished_script", ""),
+            skip=await rt.store.pronunciation_skip_keys(series_id),
+        )
+        added = await rt.store.add_pronunciation_suggestions(
+            series_id, [(item.term, item.say_as, item.reason) for item in suggestions]
+        )
+    except Exception as exc:  # suggestions are a convenience, never a blocker
+        logger.warning("pronunciation scout failed: %s", exc)
+        message, level = f"Pronunciation scan skipped · {type(exc).__name__}", "warn"
+    else:
+        terms = ", ".join(entry.term for entry in added)
+        message = (
+            f"{len(added)} pronunciation suggestion(s) waiting for review · {terms}"
+            if added
+            else "Pronunciation scan · nothing new to review"
+        )
+        level = "info"
+    return {"stage": "voice", "logs": [log("pronunciation_scout", message, level)]}
 
 
 # ------------------------------------------------------------------ production

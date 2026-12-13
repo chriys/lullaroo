@@ -576,6 +576,7 @@ export interface PronunciationEntry {
   say_as: string;
   note: string;
   locked: boolean;
+  source: "director" | "suggested";
   updated_at: string;
 }
 

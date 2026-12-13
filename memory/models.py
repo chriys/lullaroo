@@ -129,7 +129,21 @@ class PronunciationEntry(BaseModel):
         default=False,
         description="Locked once the pronunciation is right: it can no longer change.",
     )
+    source: Literal["director", "suggested"] = Field(
+        default="director",
+        description="suggested entries come from the scout and are not spoken until accepted",
+    )
     updated_at: str = ""
+
+
+class PronunciationSuggestion(BaseModel):
+    term: str = Field(description="the word exactly as written in the script")
+    say_as: str = Field(description="plain-English respelling with stress, e.g. 'SHIV-awn'")
+    reason: str = Field(default="", description="why a voice might get it wrong")
+
+
+class PronunciationScan(BaseModel):
+    suggestions: list[PronunciationSuggestion] = Field(default_factory=list)
 
 
 class CharacterChange(BaseModel):

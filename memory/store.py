@@ -72,7 +72,13 @@ CREATE TABLE IF NOT EXISTS pronunciations (
     say_as TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
     locked INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'director',
     updated_at TEXT NOT NULL,
+    PRIMARY KEY (series_id, term_key)
+);
+CREATE TABLE IF NOT EXISTS pronunciation_dismissals (
+    series_id TEXT NOT NULL,
+    term_key TEXT NOT NULL,
     PRIMARY KEY (series_id, term_key)
 );
 CREATE TABLE IF NOT EXISTS episodes (
@@ -174,6 +180,7 @@ class MemoryStore:
         await self._conn.executescript(SCHEMA)
         await self._conn.commit()
         await self._migrate_episodes()
+        await self._migrate_pronunciations()
         await self._seed_series()
         logger.info("memory store ready at %s", self.settings.db_path)
 
@@ -191,6 +198,16 @@ class MemoryStore:
     async def _episode_columns(self) -> set[str]:
         rows = await (await self.conn.execute("PRAGMA table_info(episodes)")).fetchall()
         return {row["name"] for row in rows}
+
+    async def _migrate_pronunciations(self) -> None:
+        """Lexicons created before suggestions existed are all the director's."""
+        rows = await (await self.conn.execute("PRAGMA table_info(pronunciations)")).fetchall()
+        if "source" not in {row["name"] for row in rows}:
+            await self.conn.execute(
+                "ALTER TABLE pronunciations ADD COLUMN source TEXT NOT NULL DEFAULT 'director'"
+            )
+            await self.conn.commit()
+            logger.info("migrated pronunciations: added source")
 
     async def _migrate_episodes(self) -> None:
         """Add multi-series columns to databases created before this feature."""
@@ -512,8 +529,15 @@ class MemoryStore:
         return self._decode_pronunciation(row) if row else None
 
     async def pronunciation_map(self, series_id: str) -> dict[str, str]:
-        """term → say_as for rendering, locked and trial entries alike."""
-        return {entry.term: entry.say_as for entry in await self.list_pronunciations(series_id)}
+        """term → say_as for rendering: the director's entries, locked or trial.
+
+        Suggestions are not spoken until the director accepts them.
+        """
+        return {
+            entry.term: entry.say_as
+            for entry in await self.list_pronunciations(series_id)
+            if entry.source == "director"
+        }
 
     async def save_pronunciation(
         self, series_id: str, term: str, say_as: str, note: str = ""
@@ -534,11 +558,16 @@ class MemoryStore:
                 raise PronunciationLocked(clean_term)
             await self.conn.execute(
                 "INSERT INTO pronunciations "
-                "(series_id, term_key, term, say_as, note, locked, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, 0, ?) ON CONFLICT(series_id, term_key) DO UPDATE SET "
-                "say_as = excluded.say_as, note = excluded.note, "
+                "(series_id, term_key, term, say_as, note, locked, source, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, 'director', ?) "
+                "ON CONFLICT(series_id, term_key) DO UPDATE SET "
+                "say_as = excluded.say_as, note = excluded.note, source = 'director', "
                 "updated_at = excluded.updated_at",
                 (series_id, term_key(clean_term), clean_term, clean_say, note.strip(), now_iso()),
+            )
+            await self.conn.execute(
+                "DELETE FROM pronunciation_dismissals WHERE series_id = ? AND term_key = ?",
+                (series_id, term_key(clean_term)),
             )
             await self.conn.commit()
         saved = await self.get_pronunciation(series_id, clean_term)
@@ -550,9 +579,10 @@ class MemoryStore:
     ) -> PronunciationEntry | None:
         async with self._lock:
             await self.conn.execute(
-                "UPDATE pronunciations SET locked = ?, updated_at = ? "
+                "UPDATE pronunciations SET locked = ?, updated_at = ?, "
+                "source = CASE WHEN ? THEN 'director' ELSE source END "
                 "WHERE series_id = ? AND term_key = ?",
-                (int(locked), now_iso(), series_id, term_key(term)),
+                (int(locked), now_iso(), int(locked), series_id, term_key(term)),
             )
             await self.conn.commit()
         return await self.get_pronunciation(series_id, term)
@@ -574,8 +604,61 @@ class MemoryStore:
                 "DELETE FROM pronunciations WHERE series_id = ? AND term_key = ?",
                 (series_id, term_key(term)),
             )
+            # Never suggest a word the director removed.
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO pronunciation_dismissals (series_id, term_key) "
+                "VALUES (?, ?)",
+                (series_id, term_key(term)),
+            )
             await self.conn.commit()
         return True
+
+    async def accept_pronunciation(self, series_id: str, term: str) -> PronunciationEntry | None:
+        """Turn a suggestion into a director entry, so it is spoken."""
+        async with self._lock:
+            await self.conn.execute(
+                "UPDATE pronunciations SET source = 'director', updated_at = ? "
+                "WHERE series_id = ? AND term_key = ?",
+                (now_iso(), series_id, term_key(term)),
+            )
+            await self.conn.commit()
+        return await self.get_pronunciation(series_id, term)
+
+    async def pronunciation_skip_keys(self, series_id: str) -> set[str]:
+        """Terms the scout must leave alone: already listed or dismissed."""
+        rows = await (
+            await self.conn.execute(
+                "SELECT term_key FROM pronunciations WHERE series_id = ? "
+                "UNION SELECT term_key FROM pronunciation_dismissals WHERE series_id = ?",
+                (series_id, series_id),
+            )
+        ).fetchall()
+        return {row["term_key"] for row in rows}
+
+    async def add_pronunciation_suggestions(
+        self, series_id: str, suggestions: list[tuple[str, str, str]]
+    ) -> list[PronunciationEntry]:
+        """Insert (term, say_as, reason) suggestions for words not yet listed or dismissed."""
+        skip = await self.pronunciation_skip_keys(series_id)
+        added: list[str] = []
+        async with self._lock:
+            for term, say_as, reason in suggestions:
+                clean_term = " ".join(term.split())
+                clean_say = " ".join(say_as.split())
+                key = term_key(clean_term)
+                if not key or not clean_say or key in skip or clean_say.casefold() == key:
+                    continue
+                await self.conn.execute(
+                    "INSERT OR IGNORE INTO pronunciations "
+                    "(series_id, term_key, term, say_as, note, locked, source, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, 0, 'suggested', ?)",
+                    (series_id, key, clean_term, clean_say, reason.strip()[:300], now_iso()),
+                )
+                skip.add(key)
+                added.append(clean_term)
+            await self.conn.commit()
+        entries = [await self.get_pronunciation(series_id, term) for term in added]
+        return [entry for entry in entries if entry is not None]
 
     @staticmethod
     def _decode_pronunciation(row: aiosqlite.Row) -> PronunciationEntry:
@@ -584,6 +667,7 @@ class MemoryStore:
             say_as=row["say_as"],
             note=row["note"],
             locked=bool(row["locked"]),
+            source=row["source"],
             updated_at=row["updated_at"],
         )
 

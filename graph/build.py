@@ -45,6 +45,7 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
     builder.add_node("quality_critic", node(nodes.quality))
     builder.add_node("script_gate", node(nodes.script_gate))
     builder.add_node("chronicle", node(nodes.chronicle))
+    builder.add_node("pronounce", node(nodes.pronounce))
     builder.add_node("voice", node(nodes.voice))
     builder.add_node("production", node(nodes.production))
     builder.add_node("sound_design", node(nodes.sound_design))
@@ -91,7 +92,8 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
             "cancelled": "cancelled",
         },
     )
-    builder.add_edge("chronicle", "voice")
+    builder.add_edge("chronicle", "pronounce")
+    builder.add_edge("pronounce", "voice")
     builder.add_edge("voice", "production")
     builder.add_edge("production", "sound_design")
     builder.add_edge("sound_design", "animation")

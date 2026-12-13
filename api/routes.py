@@ -18,7 +18,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from agents import concept_strategist
+from agents import concept_strategist, pronunciation_scout
 from agents.base import AgentContext
 from api.genres import LAST_REVIEWED, get_genre, public_genres
 from api.presets import FORMULAS, LENGTH_OPTIONS, TONE_PRESETS
@@ -30,6 +30,7 @@ from api.schemas import (
     PronunciationLockRequest,
     PronunciationPreviewRequest,
     PronunciationRequest,
+    PronunciationSuggestRequest,
     RerunEpisodeRequest,
     ResumeRequest,
     RollbackCharactersRequest,
@@ -711,6 +712,62 @@ async def lock_pronunciation(
     if entry is None:
         raise HTTPException(status_code=404, detail="Pronunciation not found")
     return entry.model_dump()
+
+
+@router.post("/series/{series_id}/pronunciations/{term}/accept")
+async def accept_pronunciation(request: Request, series_id: str, term: str) -> dict[str, Any]:
+    record = await _require_series(request, series_id)
+    entry = await _runtime(request).store.accept_pronunciation(record["id"], term)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Pronunciation not found")
+    return entry.model_dump()
+
+
+@router.post("/series/{series_id}/pronunciations/suggest")
+async def suggest_pronunciations(
+    request: Request, series_id: str, body: PronunciationSuggestRequest
+) -> dict[str, Any]:
+    """Scan an episode's script for risky words and add them as suggestions."""
+    record = await _require_series(request, series_id)
+    runtime = _runtime(request)
+    store = runtime.store
+    if body.episode_id:
+        episode = await _require_episode(request, body.episode_id)
+        if (episode.get("series_id") or DEFAULT_SERIES_ID) != record["id"]:
+            raise HTTPException(status_code=400, detail="Episode belongs to another series")
+        candidates = [episode]
+    else:
+        candidates = await store.list_episodes(limit=20, series_id=record["id"])
+    script = ""
+    scanned: str | None = None
+    for episode in candidates:
+        for name in ("polished_script.md", "script.md"):
+            try:
+                script = runtime.artifacts.read_text(episode["id"], name)
+            except (OSError, ValueError):
+                continue
+            if script.strip():
+                scanned = episode["id"]
+                break
+        if scanned:
+            break
+    if not scanned:
+        raise HTTPException(status_code=404, detail="No episode script to scan yet")
+    suggestions = await pronunciation_scout.run(
+        AgentContext(settings=runtime.settings, llm=runtime.llm),
+        series=await store.get_series_bible(record["id"]),
+        characters=await store.get_character_bible(record["id"]),
+        script=script,
+        skip=await store.pronunciation_skip_keys(record["id"]),
+    )
+    added = await store.add_pronunciation_suggestions(
+        record["id"], [(item.term, item.say_as, item.reason) for item in suggestions]
+    )
+    return {
+        "episode_id": scanned,
+        "added": [entry.model_dump() for entry in added],
+        "count": len(added),
+    }
 
 
 @router.delete("/series/{series_id}/pronunciations/{term}")
