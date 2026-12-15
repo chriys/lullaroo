@@ -1,0 +1,15 @@
+# Public entry for the studio.  SITE_ADDRESS comes from docker-compose:
+# a domain gets a Let's Encrypt certificate; ":80" serves plain HTTP.
+{$SITE_ADDRESS::80} {
+	handle /api/* {
+		reverse_proxy api:8000 {
+			# Episode progress is a server-sent event stream.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy studio:3000
+	}
+}

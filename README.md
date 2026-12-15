@@ -265,7 +265,7 @@ at `audio/narration.mp3`. `SFX_ENABLED=false` keeps the old narration-only path.
   a read token in `.hf_token` (or `HF_TOKEN_FILE`).
 - ~3.5 GB of weights, baked into the sidecar image at build time.
 - One API replica: SQLite, checkpoints and the in-process run registry assume a
-  single owner. Put TLS and auth in front; the app has none.
+  single owner. Caddy provides TLS; the app has no auth.
 - The license is free under US $1M annual revenue; above that, an Enterprise
   license is required. “Powered by Stability AI” appears in the studio footer,
   the sound panel and the SFX manifest; see `NOTICE` and `LICENSES/`.
@@ -298,11 +298,25 @@ real-time factor, sample rate and channels.
 
 ### Production
 
+Narration only (no sidecar, ~2 vCPU / 4 GB RAM):
+
 ```bash
-cp .env.prod.example .env
+cp .env.prod.example .env       # keys, SITE_ADDRESS, NEXT_PUBLIC_API_URL, CORS_ORIGINS
+docker compose up -d --build    # caddy + studio + api
+```
+
+Caddy is the only public entry (ports 80/443): `/api/*` goes to the API,
+everything else to the studio. Set `SITE_ADDRESS` to a domain for automatic
+HTTPS, or leave `:80` to serve HTTP on the server IP. The API and studio ports
+are bound to `127.0.0.1`. The app has no login yet: anyone with the address
+can start episodes and spend your provider quota.
+
+With sound design:
+
+```bash
 echo "hf_..." > .hf_token       # token whose account accepted the license
-docker compose up -d --build api sfx
-docker compose --profile studio up -d studio
+# .env: SFX_ENABLED=true
+docker compose --profile sfx up -d --build
 ```
 
 The sidecar has no published port; the API reaches it at `http://sfx:8765`.

@@ -25,6 +25,17 @@ export const API_BASE = (
 
 export const API_ORIGIN = API_BASE.replace(/\/api$/, "");
 
+/**
+ * Server-rendered pages call the API over the private network when
+ * API_INTERNAL_URL is set (read at runtime, never sent to the browser).
+ */
+function requestBase(): string {
+  if (typeof window === "undefined" && process.env.API_INTERNAL_URL) {
+    return process.env.API_INTERNAL_URL.replace(/\/+$/, "");
+  }
+  return API_BASE;
+}
+
 /** Turn an API-relative artifact path into an absolute URL the browser can load. */
 export function mediaUrl(path?: string | null): string | undefined {
   if (!path) return undefined;
@@ -64,7 +75,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    response = await fetch(`${requestBase()}${path}`, {
       ...init,
       cache: "no-store",
       headers: {
