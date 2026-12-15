@@ -309,7 +309,10 @@ docker compose up -d --build    # caddy + studio + api
 Caddy is the only public entry (ports 80/443): `/api/*` goes to the API,
 everything else to the studio. Set `SITE_ADDRESS` to a domain for automatic
 HTTPS, or leave `:80` to serve HTTP on the server IP. The API and studio ports
-publish no host ports, so they never clash with other apps on the server. The app has no login yet: anyone with the address
+publish no host ports, so they never clash with other apps on the server.
+If another proxy already owns 80/443, set `HTTP_PORT=8080` and `HTTPS_PORT=8443`
+in `.env`, keep `SITE_ADDRESS=:80`, and add `:8080` to `NEXT_PUBLIC_API_URL` and
+`CORS_ORIGINS` (plain HTTP: automatic certificates need ports 80/443). The app has no login yet: anyone with the address
 can open the studio and see every series and episode.
 
 ### Bring your own key

@@ -90,10 +90,12 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    # Host ports.  Change them when another proxy already owns 80/443:
+    # HTTP_PORT=8080 serves the studio at http://SERVER_IP:8080.
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
     depends_on:
       - api
       - studio
