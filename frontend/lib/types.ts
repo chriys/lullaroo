@@ -338,6 +338,8 @@ export interface FeatureFlags {
   demo: boolean;
   model: string;
   provider: string;
+  /** Provider calls use each director's own keys (Settings), not the server's. */
+  user_keys?: boolean;
 }
 
 export interface StudioConfig {

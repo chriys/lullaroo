@@ -14,6 +14,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { KeysNotice } from "@/components/settings/KeysNotice";
 import { Button } from "@/components/ui/Button";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { ScoreRing } from "@/components/ui/ScoreRing";
@@ -162,6 +163,8 @@ export function SeriesWizard() {
           episode loop. Choose one, shape it, then greenlight a concept into bibles.
         </p>
       </div>
+
+      <KeysNotice needs={{ llm: true }} className="mt-6 max-w-3xl" />
 
       <div className="mt-8 flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-white/[0.018] p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {STEPS.map((label, index) => {

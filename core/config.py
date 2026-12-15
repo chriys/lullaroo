@@ -8,7 +8,6 @@ cheap daily production: DeepSeek for text, ElevenLabs for cinematic narration
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -31,6 +30,13 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     environment: Literal["dev", "prod"] = "dev"
     data_dir: Path = ROOT / "data" / "runtime"
+
+    # --------------------------------------------------------- user keys
+    # On: every provider call (LLM, narration, images) uses the keys the
+    # director's browser sends; the server's own keys are ignored and requests
+    # without keys are refused.  Off: the server's keys below are used.
+    # DEMO_MODE=on bypasses keys entirely (deterministic demo engine).
+    require_user_keys: bool = True
 
     # ------------------------------------------------------------------ LLM
     # `deepseek` is the default.  Point `llm_provider` at `openai` or `custom`
@@ -235,11 +241,16 @@ class Settings(BaseSettings):
 
     @property
     def images_available(self) -> bool:
-        return bool(self.fal_key or os.getenv("FAL_KEY"))
+        return bool(self.fal_key)
 
     @property
     def fal_key_resolved(self) -> str:
-        return self.fal_key or os.getenv("FAL_KEY") or ""
+        return self.fal_key or ""
+
+    @property
+    def keys_from_user(self) -> bool:
+        """Provider calls need the director's own keys (not the demo engine)."""
+        return self.require_user_keys and self.demo_mode != "on"
 
     def feature_flags(self) -> dict[str, bool | str]:
         return {
@@ -252,6 +263,7 @@ class Settings(BaseSettings):
             "demo": self.is_demo,
             "model": self.llm_name,
             "provider": self.llm_provider,
+            "user_keys": self.keys_from_user,
         }
 
 

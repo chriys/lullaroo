@@ -89,8 +89,9 @@ uv run uvicorn api.main:app --reload --port 8000
 cd frontend && npm run dev
 ```
 
-Open **http://localhost:3000**. With no keys the studio runs in deterministic
-**demo mode**: a demo LLM, timed-silence narration, procedural covers, and a real
+Open **http://localhost:3000** and add your own keys under **Settings** (see
+[Bring your own key](#bring-your-own-key)). With `DEMO_MODE=on` the studio runs
+in deterministic **demo mode** instead and needs no keys: a demo LLM, timed-silence narration, procedural covers, and a real
 ffmpeg Ken Burns cut. The whole pipeline remains exercisable end to end at zero cost.
 
 The API is at **http://127.0.0.1:8000** (docs at `/docs`, health at `/api/health`).
@@ -309,7 +310,26 @@ Caddy is the only public entry (ports 80/443): `/api/*` goes to the API,
 everything else to the studio. Set `SITE_ADDRESS` to a domain for automatic
 HTTPS, or leave `:80` to serve HTTP on the server IP. The API and studio ports
 are bound to `127.0.0.1`. The app has no login yet: anyone with the address
-can start episodes and spend your provider quota.
+can open the studio and see every series and episode.
+
+### Bring your own key
+
+With `REQUIRE_USER_KEYS=true` (the default) each director opens **Settings**
+and enters their own writing-model key (any OpenAI-compatible API: Gemini,
+DeepSeek, OpenAI, Groq, OpenRouter, Mistral…), a narration key (ElevenLabs or
+Google Cloud TTS) and optionally a fal.ai key for pictures. **Test keys** checks
+each one with its cheapest call.
+
+- Keys live in that browser's `localStorage` and are sent as `X-LLM-*`,
+  `X-ElevenLabs-API-Key`, `X-Google-TTS-API-Key` and `X-Fal-Key` headers.
+- The server never saves them: each run gets its own runtime built from the
+  keys, held in memory until it pauses or ends; error messages are scrubbed.
+- Requests that need a provider are refused (401) without the keys they need,
+  so the server's own keys are never spent. Approving a gate or continuing an
+  interrupted run sends the keys again.
+- Series and episodes are still shared by everyone who can open the studio.
+
+Set `REQUIRE_USER_KEYS=false` to run on the server's `.env` keys instead.
 
 With sound design:
 

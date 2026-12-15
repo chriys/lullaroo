@@ -18,6 +18,7 @@ import type {
   SeriesDetail,
   StudioConfig,
 } from "./types";
+import { keyHeaders } from "./keys";
 
 export const API_BASE = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000/api"
@@ -80,6 +81,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       cache: "no-store",
       headers: {
         "Content-Type": "application/json",
+        ...keyHeaders(),
         ...(init?.headers ?? {}),
       },
     });
@@ -235,6 +237,13 @@ export const api = {
       { method: "POST" },
     ),
 
+  /** Try a set of keys with each provider's cheapest call. */
+  checkKeys: (headers: Record<string, string>) =>
+    request<{ results: Record<string, { ok: boolean; detail: string }> }>("/keys/check", {
+      method: "POST",
+      headers,
+    }),
+
   suggestPronunciations: (seriesId: string, episodeId?: string) =>
     request<{ episode_id: string; added: PronunciationEntry[]; count: number }>(
       `/series/${encodeURIComponent(seriesId)}/pronunciations/suggest`,
@@ -259,7 +268,7 @@ export const api = {
         {
           method: "POST",
           cache: "no-store",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...keyHeaders() },
           body: JSON.stringify(body),
         },
       );

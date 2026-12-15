@@ -1,6 +1,6 @@
 "use client";
 
-import { LayoutGrid, Layers3, LibraryBig, Plus, X } from "lucide-react";
+import { KeyRound, LayoutGrid, Layers3, LibraryBig, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -14,6 +14,7 @@ const NAV = [
   { href: "/", label: "Studio", icon: LayoutGrid, hint: "The room" },
   { href: "/series", label: "Series", icon: Layers3, hint: "Worlds & canon" },
   { href: "/archive", label: "Archive", icon: LibraryBig, hint: "Past episodes" },
+  { href: "/settings", label: "Settings", icon: KeyRound, hint: "Your keys" },
 ];
 
 export function Sidebar({

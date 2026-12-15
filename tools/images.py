@@ -136,7 +136,8 @@ def _procedural_still(
 async def _fal_still(prompt: str, out_path: Path, settings: Settings) -> None:
     import fal_client
 
-    result = await fal_client.run_async(
+    client = fal_client.AsyncClient(key=settings.fal_key_resolved)
+    result = await client.run(
         settings.image_model,
         arguments={
             "prompt": prompt + STYLE_SUFFIX,

@@ -14,10 +14,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
+import { KeysNotice } from "@/components/settings/KeysNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
+import { withUserKeys } from "@/lib/keys";
 import { cn, pluralize } from "@/lib/format";
 import type {
   Formula,
@@ -119,7 +121,7 @@ export function BriefComposer({
     setLoadingConfig(true);
     setLoadError(null);
     try {
-      const next = await api.config();
+      const next = withUserKeys(await api.config());
       setConfig(next);
       const preferred =
         seriesOptions.find((series) => series.id === seriesId) ??
@@ -303,6 +305,8 @@ export function BriefComposer({
           plotter, writer, continuity, voice, picture. You hold every gate.
         </p>
       </div>
+
+      <KeysNotice userKeys={Boolean(config.features.user_keys)} className="mt-6 max-w-3xl" />
 
       <form onSubmit={onSubmit} className="mt-9 grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_390px]">
         <div className="space-y-8">
@@ -692,14 +696,28 @@ export function BriefComposer({
                         item.available ? "text-sage/80" : "text-amber/70",
                       )}
                     >
-                      {item.available ? "Key detected" : `Needs ${item.env_var}`}
+                      {item.available
+                        ? config.features.user_keys
+                          ? "Your key is set"
+                          : "Key detected"
+                        : config.features.user_keys
+                          ? "Add your key in Settings"
+                          : `Needs ${item.env_var}`}
                     </p>
                   </button>
                 );
               })}
             </div>
 
-            {activeProvider && !activeProvider.available ? (
+            {activeProvider && !activeProvider.available && config.features.user_keys ? (
+              <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[0.66rem] leading-relaxed text-amber/80">
+                You have no {activeProvider.label} key yet.{" "}
+                <Link href="/settings" className="underline underline-offset-2 hover:text-amber">
+                  Add it in Settings
+                </Link>{" "}
+                or pick the other narration engine.
+              </p>
+            ) : activeProvider && !activeProvider.available ? (
               <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[0.66rem] leading-relaxed text-amber/80">
                 No <span className="font-mono">{activeProvider.env_var}</span> is set. The
                 episode still runs end to end, but narration renders as timed silence until

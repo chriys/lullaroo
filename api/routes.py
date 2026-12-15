@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -21,6 +23,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from agents import concept_strategist, pronunciation_scout
 from agents.base import AgentContext
 from api.genres import LAST_REVIEWED, get_genre, public_genres
+from api.keycheck import check_keys
 from api.presets import FORMULAS, LENGTH_OPTIONS, TONE_PRESETS
 from api.schemas import (
     ConceptIdeasRequest,
@@ -37,6 +40,7 @@ from api.schemas import (
     UpdateSeriesRequest,
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
+from core.keys import UserKeys
 from core.utils import now_iso, slugify
 from core.voices import (
     is_valid_voice,
@@ -90,6 +94,40 @@ IMAGE_TYPES = {
 
 def _runtime(request: Request) -> Any:
     return request.app.state.runtime
+
+
+def _user_keys(request: Request, *, llm: bool = True, tts: bool = True) -> UserKeys | None:
+    """The director's own keys, or None when the server's keys apply.
+
+    When the server requires user keys, a request without the keys this action
+    needs is refused before anything is created or spent.
+    """
+    if not _runtime(request).settings.keys_from_user:
+        return None
+    keys = UserKeys.from_headers(request.headers)
+    gaps = keys.missing(llm=llm, tts=tts)
+    if gaps:
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                "Add your own API keys in Settings to do this — missing "
+                + " and ".join(gaps)
+                + "."
+            ),
+        )
+    return keys
+
+
+@asynccontextmanager
+async def _keyed_runtime(request: Request, keys: UserKeys | None) -> AsyncIterator[Any]:
+    """A runtime for one request that calls providers with the director's keys."""
+    base = _runtime(request)
+    runtime = base.with_keys(keys)
+    try:
+        yield runtime
+    finally:
+        if runtime is not base:
+            await runtime.aclose_keyed()
 
 
 def _manager(request: Request) -> Any:
@@ -200,6 +238,13 @@ async def config(request: Request) -> dict[str, Any]:
     }
 
 
+@router.post("/keys/check")
+async def check_user_keys(request: Request) -> dict[str, Any]:
+    """Try the keys the browser sends, with the cheapest call each provider has."""
+    keys = UserKeys.from_headers(request.headers)
+    return {"results": await check_keys(keys, _runtime(request).settings)}
+
+
 # -------------------------------------------------------------------- genres
 @router.get("/genres")
 async def genres() -> dict[str, Any]:
@@ -221,26 +266,27 @@ async def list_series(
 async def generate_series_ideas(
     request: Request, body: ConceptIdeasRequest
 ) -> dict[str, Any]:
-    runtime = _runtime(request)
+    keys = _user_keys(request, tts=False)
     engines: list[dict[str, Any]] = []
     for engine_id in body.engine_ids:
         engine = get_genre(engine_id)
         if engine is None:
             raise HTTPException(status_code=400, detail=f"Unknown genre engine: {engine_id}")
         engines.append(engine)
-    concepts = await concept_strategist.run(
-        AgentContext(settings=runtime.settings, llm=runtime.llm),
-        engines=engines,
-        audience=body.audience,
-        platform=body.platform,
-        target_length_minutes=body.target_length_minutes,
-        season_length=body.season_length,
-        heat=body.heat,
-        tension=body.tension,
-        humor=body.humor,
-        notes=body.notes,
-        count=3,
-    )
+    async with _keyed_runtime(request, keys) as runtime:
+        concepts = await concept_strategist.run(
+            AgentContext(settings=runtime.settings, llm=runtime.llm),
+            engines=engines,
+            audience=body.audience,
+            platform=body.platform,
+            target_length_minutes=body.target_length_minutes,
+            season_length=body.season_length,
+            heat=body.heat,
+            tension=body.tension,
+            humor=body.humor,
+            notes=body.notes,
+            count=3,
+        )
     return {
         "concepts": [concept.model_dump() for concept in concepts],
         "meta": {
@@ -385,11 +431,12 @@ def _narrator_cast(provider: str, narrator_voice: str | None) -> dict[str, str]:
 
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
-    runtime = _runtime(request)
+    keys = _user_keys(request)
+    settings = keys.apply(_runtime(request).settings) if keys else _runtime(request).settings
     series_id = body.series_id or DEFAULT_SERIES_ID
     series_record = await _require_series(request, series_id)
     series_id = series_record["id"]
-    provider = body.tts_provider or runtime.settings.resolved_tts_provider
+    provider = body.tts_provider or settings.resolved_tts_provider
     voice_cast = _narrator_cast(provider, body.narrator_voice)
     brief = EpisodeBrief(
         formula=body.formula.strip(),
@@ -402,7 +449,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         voice_cast=voice_cast,
         narration_style=body.narration_style,
     )
-    return await _launch_episode(request, series_id=series_id, brief=brief)
+    return await _launch_episode(request, series_id=series_id, brief=brief, keys=keys)
 
 
 async def _launch_episode(
@@ -412,9 +459,21 @@ async def _launch_episode(
     brief: EpisodeBrief,
     extra_state: dict[str, Any] | None = None,
     note: str = "",
+    keys: UserKeys | None = None,
 ) -> dict[str, Any]:
     runtime = _runtime(request)
     manager = _manager(request)
+    if keys is not None:
+        keyed = keys.apply(runtime.settings)
+        provider = brief.tts_provider or keyed.resolved_tts_provider
+        if not keyed.tts_provider_available(provider):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{provider_label(provider)} narration needs your key: add it in "
+                    "Settings or pick the other narration engine."
+                ),
+            )
     series_bible = await runtime.store.get_series_bible(series_id)
     episode_id = f"ep-{uuid4().hex[:10]}"
     title = brief.title_hint or "Untitled episode"
@@ -451,7 +510,7 @@ async def _launch_episode(
         **(extra_state or {}),
     }
     try:
-        await manager.start(episode_id, initial)
+        await manager.start(episode_id, initial, keys)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
@@ -527,6 +586,7 @@ async def resume_episode(
     manager = _manager(request)
     graph = _graph(request)
     await _require_episode(request, episode_id)
+    keys = _user_keys(request)
     if body.action == "edit" and not (body.content or "").strip():
         raise HTTPException(status_code=400, detail="Edited content cannot be empty")
 
@@ -545,7 +605,7 @@ async def resume_episode(
     decision = body.model_dump(exclude_none=True)
     decision["notes"] = (decision.get("notes") or "").strip()
     try:
-        await manager.resume(episode_id, decision)
+        await manager.resume(episode_id, decision, keys)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "action": body.action}
@@ -554,8 +614,9 @@ async def resume_episode(
 @router.post("/episodes/{episode_id}/continue", status_code=202)
 async def continue_episode(request: Request, episode_id: str) -> dict[str, Any]:
     await _require_episode(request, episode_id)
+    keys = _user_keys(request)
     try:
-        await _manager(request).continue_run(episode_id)
+        await _manager(request).continue_run(episode_id, keys)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True}
@@ -729,6 +790,7 @@ async def suggest_pronunciations(
 ) -> dict[str, Any]:
     """Scan an episode's script for risky words and add them as suggestions."""
     record = await _require_series(request, series_id)
+    keys = _user_keys(request, tts=False)
     runtime = _runtime(request)
     store = runtime.store
     if body.episode_id:
@@ -753,13 +815,14 @@ async def suggest_pronunciations(
             break
     if not scanned:
         raise HTTPException(status_code=404, detail="No episode script to scan yet")
-    suggestions = await pronunciation_scout.run(
-        AgentContext(settings=runtime.settings, llm=runtime.llm),
-        series=await store.get_series_bible(record["id"]),
-        characters=await store.get_character_bible(record["id"]),
-        script=script,
-        skip=await store.pronunciation_skip_keys(record["id"]),
-    )
+    async with _keyed_runtime(request, keys) as keyed:
+        suggestions = await pronunciation_scout.run(
+            AgentContext(settings=keyed.settings, llm=keyed.llm),
+            series=await store.get_series_bible(record["id"]),
+            characters=await store.get_character_bible(record["id"]),
+            script=script,
+            skip=await store.pronunciation_skip_keys(record["id"]),
+        )
     added = await store.add_pronunciation_suggestions(
         record["id"], [(item.term, item.say_as, item.reason) for item in suggestions]
     )
@@ -788,10 +851,17 @@ async def preview_pronunciation(
 ) -> Response:
     """Speak a short sample with a candidate respelling (uses a few voice credits)."""
     record = await _require_series(request, series_id)
-    runtime = _runtime(request)
+    keys = _user_keys(request, llm=False)
+    async with _keyed_runtime(request, keys) as runtime:
+        return await _speak_preview(runtime, record["id"], body, keys)
+
+
+async def _speak_preview(
+    runtime: Any, series_id: str, body: PronunciationPreviewRequest, keys: UserKeys | None
+) -> Response:
     provider = body.tts_provider or runtime.settings.resolved_tts_provider
     voice = _narrator_cast(provider, body.narrator_voice).get("NARRATOR")
-    lexicon = await runtime.store.pronunciation_map(record["id"])
+    lexicon = await runtime.store.pronunciation_map(series_id)
     if body.say_as and body.say_as.strip():
         lexicon = {
             key: value for key, value in lexicon.items() if key.casefold() != body.term.casefold()
@@ -809,7 +879,8 @@ async def preview_pronunciation(
         )
         audio = out_path.read_bytes()
     except TTSRequestError as exc:
-        raise HTTPException(status_code=502, detail=f"Preview failed: {exc}") from exc
+        message = keys.redact(str(exc)) if keys else str(exc)
+        raise HTTPException(status_code=502, detail=f"Preview failed: {message}") from exc
     finally:
         out_path.unlink(missing_ok=True)
     return Response(
@@ -915,6 +986,7 @@ async def rerun_episode(
 ) -> dict[str, Any]:
     """Produce the episode again from a chosen cast state, as a new episode."""
     original = await _require_episode(request, episode_id)
+    keys = _user_keys(request)
     series_id = original.get("series_id") or DEFAULT_SERIES_ID
     await _require_series(request, series_id)
     store = _runtime(request).store
@@ -935,7 +1007,7 @@ async def rerun_episode(
         extra["character_bible_override"] = snapshot["data"]
         note = f"re-run of {episode_id} from the cast at {_snapshot_label(snapshot)}"
     launched = await _launch_episode(
-        request, series_id=series_id, brief=brief, extra_state=extra, note=note
+        request, series_id=series_id, brief=brief, extra_state=extra, note=note, keys=keys
     )
     return {**launched, "rerun_of": episode_id, "snapshot_id": snapshot["id"] if snapshot else None}
 

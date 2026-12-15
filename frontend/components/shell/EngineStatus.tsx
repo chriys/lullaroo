@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 
+import { useUserKeys } from "@/hooks/useUserKeys";
 import { api } from "@/lib/api";
+import { hasLlmKey, hasVoiceKey } from "@/lib/keys";
 import type { EngineConfig, HealthReport } from "@/lib/types";
 import { cn } from "@/lib/format";
 
 export function EngineStatus({ engine }: { engine?: EngineConfig | null }) {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [online, setOnline] = useState<boolean | null>(engine ? true : null);
+  const { keys } = useUserKeys();
 
   useEffect(() => {
     let cancelled = false;
@@ -35,9 +38,17 @@ export function EngineStatus({ engine }: { engine?: EngineConfig | null }) {
     };
   }, []);
 
-  const demo = health?.features.demo ?? false;
-  const provider = health?.features.provider ?? engine?.provider ?? "engine";
-  const model = health?.features.model ?? engine?.model ?? "offline";
+  const userKeys = health?.features.user_keys ?? false;
+  const demo = !userKeys && (health?.features.demo ?? false);
+  const provider = userKeys
+    ? "your keys"
+    : (health?.features.provider ?? engine?.provider ?? "engine");
+  const model = userKeys
+    ? keys.llmModel || "not set"
+    : (health?.features.model ?? engine?.model ?? "offline");
+  const flags = userKeys
+    ? { llm: hasLlmKey(keys), tts: hasVoiceKey(keys), images: Boolean(keys.falKey) }
+    : health?.features;
   const live = online === true;
 
   return (
@@ -69,9 +80,9 @@ export function EngineStatus({ engine }: { engine?: EngineConfig | null }) {
       </p>
       {health ? (
         <div className="mt-3 flex items-center gap-3 border-t border-white/[0.06] pt-2.5">
-          <Feature on={health.features.llm} label="LLM" />
-          <Feature on={health.features.tts} label="TTS" />
-          <Feature on={health.features.images} label="Flux" />
+          <Feature on={Boolean(flags?.llm)} label="LLM" />
+          <Feature on={Boolean(flags?.tts)} label="TTS" />
+          <Feature on={Boolean(flags?.images)} label="Flux" />
         </div>
       ) : null}
     </div>

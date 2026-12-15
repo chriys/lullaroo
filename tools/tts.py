@@ -244,9 +244,8 @@ class TTSTool:
         }
         headers = {"X-Goog-Api-Key": key, "Content-Type": "application/json"}
         url = f"{self.settings.google_tts_base_url.rstrip('/')}/text:synthesize"
-        response = await self._post(
-            url, headers=headers, payload=payload, params={"key": key}
-        )
+        # The key travels in the header only, never in the URL.
+        response = await self._post(url, headers=headers, payload=payload)
         try:
             audio_content = json.loads(response.decode("utf-8")).get("audioContent")
         except (ValueError, AttributeError) as exc:

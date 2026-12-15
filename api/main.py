@@ -57,7 +57,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     saver_cm = AsyncSqliteSaver.from_conn_string(str(settings.checkpoint_path))
     saver = await saver_cm.__aenter__()
     graph = build_graph(runtime, checkpointer=saver)
-    manager = RunManager(graph, runtime)
+    manager = RunManager(
+        graph,
+        runtime,
+        graph_factory=lambda keyed: build_graph(keyed, checkpointer=saver),
+    )
 
     interrupted = await store.mark_stale_runs_interrupted()
     if interrupted:
@@ -69,7 +73,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.manager = manager
 
     logger.info(
-        "Lullaroo ready · provider=%s model=%s demo=%s tts=%s images=%s",
+        "Lullaroo ready · user_keys=%s provider=%s model=%s demo=%s tts=%s images=%s",
+        settings.keys_from_user,
         settings.llm_provider,
         settings.llm_name,
         settings.is_demo,

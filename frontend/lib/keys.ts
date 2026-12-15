@@ -1,0 +1,158 @@
+import type { StudioConfig, TTSProviderId } from "./types";
+
+/**
+ * The director's own provider keys ("bring your own key").
+ *
+ * They live in this browser's localStorage only, travel to the studio API as
+ * request headers, and are never stored by the server.
+ */
+export interface UserKeys {
+  llmPreset: string;
+  llmBaseUrl: string;
+  llmModel: string;
+  llmApiKey: string;
+  llmReasoningEffort: string;
+  elevenlabsApiKey: string;
+  googleTtsApiKey: string;
+  falKey: string;
+}
+
+export interface LlmPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  reasoningEffort?: string;
+  keyUrl?: string;
+}
+
+export const LLM_PRESETS: LlmPreset[] = [
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    model: "gemini-3.5-flash-lite",
+    reasoningEffort: "low",
+    keyUrl: "https://aistudio.google.com/apikey",
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    keyUrl: "https://platform.deepseek.com/api_keys",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4.1-mini",
+    keyUrl: "https://platform.openai.com/api-keys",
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "openai/gpt-oss-120b",
+    keyUrl: "https://console.groq.com/keys",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "",
+    keyUrl: "https://openrouter.ai/keys",
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    baseUrl: "https://api.mistral.ai/v1",
+    model: "mistral-large-latest",
+    keyUrl: "https://console.mistral.ai/api-keys",
+  },
+  { id: "custom", label: "Other (OpenAI-compatible)", baseUrl: "", model: "" },
+];
+
+export const EMPTY_KEYS: UserKeys = {
+  llmPreset: "gemini",
+  llmBaseUrl: "",
+  llmModel: "",
+  llmApiKey: "",
+  llmReasoningEffort: "",
+  elevenlabsApiKey: "",
+  googleTtsApiKey: "",
+  falKey: "",
+};
+
+const STORAGE_KEY = "lullaroo.keys.v1";
+export const KEYS_CHANGED_EVENT = "lullaroo:keys";
+
+export function loadKeys(): UserKeys {
+  if (typeof window === "undefined") return EMPTY_KEYS;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return EMPTY_KEYS;
+    return { ...EMPTY_KEYS, ...(JSON.parse(raw) as Partial<UserKeys>) };
+  } catch {
+    return EMPTY_KEYS;
+  }
+}
+
+export function saveKeys(keys: UserKeys): void {
+  const trimmed = Object.fromEntries(
+    Object.entries(keys).map(([name, value]) => [name, String(value ?? "").trim()]),
+  ) as unknown as UserKeys;
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+  window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
+}
+
+export function clearKeys(): void {
+  window.localStorage.removeItem(STORAGE_KEY);
+  window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
+}
+
+export function hasLlmKey(keys: UserKeys): boolean {
+  return Boolean(keys.llmApiKey && keys.llmBaseUrl && keys.llmModel);
+}
+
+export function hasVoiceKey(keys: UserKeys, provider?: TTSProviderId): boolean {
+  if (provider === "elevenlabs") return Boolean(keys.elevenlabsApiKey);
+  if (provider === "google_chirp3") return Boolean(keys.googleTtsApiKey);
+  return Boolean(keys.elevenlabsApiKey || keys.googleTtsApiKey);
+}
+
+/** Headers carrying the keys; empty on the server and when nothing is saved. */
+export function keyHeaders(keys: UserKeys = loadKeys()): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const add = (name: string, value: string) => {
+    if (value) headers[name] = value;
+  };
+  add("X-LLM-Base-URL", keys.llmBaseUrl);
+  add("X-LLM-API-Key", keys.llmApiKey);
+  add("X-LLM-Model", keys.llmModel);
+  add("X-LLM-Reasoning-Effort", keys.llmReasoningEffort);
+  add("X-ElevenLabs-API-Key", keys.elevenlabsApiKey);
+  add("X-Google-TTS-API-Key", keys.googleTtsApiKey);
+  add("X-Fal-Key", keys.falKey);
+  return headers;
+}
+
+/**
+ * When the studio runs on each director's own keys, narration engines are
+ * available only if this browser holds a key for them.
+ */
+export function withUserKeys(config: StudioConfig, keys: UserKeys = loadKeys()): StudioConfig {
+  if (!config.features.user_keys || !config.tts) return config;
+  const providers = config.tts.providers.map((provider) => ({
+    ...provider,
+    available: hasVoiceKey(keys, provider.id),
+  }));
+  const preferred = providers.find((item) => item.id === config.tts.default_provider);
+  const fallback = providers.find((item) => item.available);
+  const defaultProvider =
+    preferred?.available || !fallback ? config.tts.default_provider : fallback.id;
+  return {
+    ...config,
+    tts: { ...config.tts, providers, default_provider: defaultProvider },
+  };
+}
