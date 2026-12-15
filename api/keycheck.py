@@ -13,6 +13,7 @@ import httpx
 
 from core.config import Settings
 from core.keys import UserKeys
+from core.provider_errors import explain, llm_provider_name
 
 TIMEOUT = httpx.Timeout(25.0, connect=10.0)
 
@@ -21,8 +22,13 @@ def _result(ok: bool, detail: str) -> dict[str, Any]:
     return {"ok": ok, "detail": detail}
 
 
-def _failure(response: httpx.Response) -> str:
+def _failure(response: httpx.Response, provider: str, role: str) -> str:
     text = response.text.strip().replace("\n", " ")
+    problem = explain(
+        response.status_code, text, provider=provider, role=role, then="test the keys again"
+    )
+    if problem is not None:
+        return str(problem)
     return f"{response.status_code}: {text[:220]}" if text else str(response.status_code)
 
 
@@ -40,7 +46,9 @@ async def _check_llm(client: httpx.AsyncClient, keys: UserKeys) -> dict[str, Any
     )
     if response.status_code == 200:
         return _result(True, f"{keys.llm_model} answered")
-    return _result(False, _failure(response))
+    return _result(
+        False, _failure(response, llm_provider_name(keys.llm_base_url), "writing model")
+    )
 
 
 async def _check_elevenlabs(
@@ -52,11 +60,18 @@ async def _check_elevenlabs(
         if "missing_permissions" in response.text:
             # A restricted key: ElevenLabs recognised it, it just cannot read the account.
             return _result(True, "Key accepted (restricted: remaining credits not shown)")
-        return _result(False, _failure(response))
+        return _result(False, _failure(response, "ElevenLabs", "narration"))
     data = response.json()
     used, limit = data.get("character_count"), data.get("character_limit")
     if isinstance(used, int) and isinstance(limit, int):
-        return _result(True, f"{max(limit - used, 0):,} characters left this month")
+        left = max(limit - used, 0)
+        if left == 0:
+            problem = explain(
+                402, "quota_exceeded", provider="ElevenLabs", role="narration",
+                then="test the keys again",
+            )
+            return _result(False, str(problem))
+        return _result(True, f"{left:,} characters left this month")
     return _result(True, "Key accepted")
 
 
@@ -71,7 +86,7 @@ async def _check_google(
     )
     if response.status_code == 200:
         return _result(True, "Key accepted")
-    return _result(False, _failure(response))
+    return _result(False, _failure(response, "Google Cloud TTS", "narration"))
 
 
 async def _guard(check: Any, keys: UserKeys) -> dict[str, Any]:

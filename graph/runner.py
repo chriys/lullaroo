@@ -11,6 +11,7 @@ from langgraph.types import Command
 from core.keys import UserKeys
 from core.llm import usage_scope
 from core.logging import get_logger
+from core.provider_errors import ProviderError
 from core.utils import now_iso
 from graph.runtime import Runtime
 from graph.state import EpisodeState
@@ -169,7 +170,10 @@ class RunManager:
                     raise
                 except Exception as exc:  # noqa: BLE001 - surface to the UI
                     logger.exception("run failed episode=%s", episode_id)
-                    message = redact(f"{type(exc).__name__}: {exc}")
+                    text = str(exc) if isinstance(exc, ProviderError) else (
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    message = redact(text)
                     await self.runtime.store.add_events(
                         episode_id,
                         [

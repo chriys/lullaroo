@@ -17,11 +17,13 @@ from typing import Any, TypeVar
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+from openai import APIStatusError
 from pydantic import BaseModel, ValidationError
 from typing_extensions import TypedDict
 
 from core.config import Settings
 from core.logging import get_logger
+from core.provider_errors import explain, llm_provider_name
 from core.utils import JsonParseError, extract_json, truncate
 
 logger = get_logger("lullaroo.llm")
@@ -163,9 +165,21 @@ class LLMGateway:
         chat = client.bind(**bind_kwargs)
         started = time.perf_counter()
         logger.info("agent=%s model=%s start", node, self.settings.llm_name)
-        response = await chat.ainvoke(
-            [SystemMessage(content=system), HumanMessage(content=user)]
-        )
+        try:
+            response = await chat.ainvoke(
+                [SystemMessage(content=system), HumanMessage(content=user)]
+            )
+        except APIStatusError as exc:
+            problem = explain(
+                exc.status_code,
+                str(exc),
+                provider=llm_provider_name(self.settings.llm_endpoint),
+                role="writing model",
+            )
+            if problem is None:
+                raise
+            logger.warning("agent=%s provider refused: %s", node, problem.kind)
+            raise problem from exc
         latency = time.perf_counter() - started
         text = _content_to_text(response.content).strip()
         prompt_tokens, completion_tokens = _token_usage(response)

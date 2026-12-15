@@ -30,6 +30,7 @@ import httpx
 from core.config import Settings
 from core.logging import get_logger
 from core.pronunciation import apply_pronunciations
+from core.provider_errors import explain
 from core.voices import (
     default_narrator_voice,
     elevenlabs_performance,
@@ -62,6 +63,10 @@ NARRATOR_SPEAKERS = {
     "V.O.",
     "ANNOUNCER",
 }
+
+
+def tts_provider_name(provider_id: str) -> str:
+    return "Google Cloud TTS" if provider_id == "google_chirp3" else "ElevenLabs"
 
 
 class TTSRequestError(RuntimeError):
@@ -372,6 +377,16 @@ class TTSTool:
                         )
                         synthesized += 1
                     except TTSRequestError as exc:
+                        problem = explain(
+                            exc.status,
+                            str(exc),
+                            provider=tts_provider_name(provider_id),
+                            role="narration",
+                        )
+                        if problem is not None and problem.kind in {"credit", "key"}:
+                            # Every later chunk would fail the same way: stop with a
+                            # clear reason instead of rendering a silent episode.
+                            raise problem from exc
                         logger.warning("tts failed for segment %d: %s", index, exc)
                         failures += 1
                         await write_silence(path, estimated, sample_rate=SAMPLE_RATE)

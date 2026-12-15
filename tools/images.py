@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from core.config import Settings
 from core.logging import get_logger
+from core.provider_errors import ProviderError, explain, status_of
 from memory.models import SceneVisual
 from tools.ffmpeg import find_title_font
 
@@ -328,11 +329,12 @@ class ImageTool:
         width, height = 1600, 900
         images: list[SceneImage] = []
         failures = 0
+        problem: ProviderError | None = None
 
         for index, scene in enumerate(scenes):
             path = image_dir / f"scene-{index + 1:02d}.jpg"
             generated = False
-            if self.available:
+            if self.available and problem is None:
                 try:
                     await _fal_still(scene.prompt, path, self.settings)
                     await asyncio.to_thread(_postprocess, path, width, height)
@@ -340,6 +342,15 @@ class ImageTool:
                 except Exception as exc:  # network, billing, safety, decode…
                     failures += 1
                     logger.warning("flux generation failed for scene %d: %s", index + 1, exc)
+                    problem = explain(
+                        status_of(exc),
+                        str(exc),
+                        provider="fal.ai",
+                        role="pictures",
+                        then="regenerate the visuals",
+                    )
+                    if problem is not None and problem.kind == "limit":
+                        problem = None  # transient: keep trying the next scenes
             if not generated:
                 still = await asyncio.to_thread(
                     _procedural_still,
@@ -367,6 +378,8 @@ class ImageTool:
                 "No FAL_KEY set — built with procedural cinematic gradients. "
                 "Add a fal.ai key and regenerate visuals for Flux.1 Schnell stills."
             )
+        elif problem is not None:
+            note = f"{problem} Procedural gradients were used this time."
         elif failures == len(scenes):
             note = "Flux generation failed for every scene; procedural gradients were used."
         elif failures:

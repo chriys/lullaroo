@@ -480,7 +480,8 @@ async def build_summary(
         "usage": usage or {},
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
-        "can_resume": status == "interrupted" and has_next,
+        # A failed run (e.g. out of credit) restarts from the step that failed.
+        "can_resume": status in {"interrupted", "failed"} and has_next,
         "can_cancel": status in {"running", "awaiting_review", "interrupted"},
         "is_terminal": status in TERMINAL_STATUSES,
     }

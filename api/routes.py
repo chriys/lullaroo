@@ -41,6 +41,7 @@ from api.schemas import (
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
 from core.keys import UserKeys
+from core.provider_errors import explain
 from core.utils import now_iso, slugify
 from core.voices import (
     is_valid_voice,
@@ -57,7 +58,7 @@ from memory.models import (
     SeriesBible,
 )
 from memory.store import DEFAULT_SERIES_ID, PronunciationLocked
-from tools.tts import TTSRequestError
+from tools.tts import TTSRequestError, tts_provider_name
 
 router = APIRouter(prefix="/api")
 
@@ -879,8 +880,17 @@ async def _speak_preview(
         )
         audio = out_path.read_bytes()
     except TTSRequestError as exc:
-        message = keys.redact(str(exc)) if keys else str(exc)
-        raise HTTPException(status_code=502, detail=f"Preview failed: {message}") from exc
+        problem = explain(
+            exc.status,
+            str(exc),
+            provider=tts_provider_name(provider),
+            role="narration",
+            then="try the preview again",
+        )
+        message = str(problem) if problem else f"Preview failed: {exc}"
+        message = keys.redact(message) if keys else message
+        status = {"credit": 402, "limit": 429, "key": 401}[problem.kind] if problem else 502
+        raise HTTPException(status_code=status, detail=message) from exc
     finally:
         out_path.unlink(missing_ok=True)
     return Response(

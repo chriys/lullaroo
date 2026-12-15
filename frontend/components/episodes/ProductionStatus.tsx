@@ -44,15 +44,18 @@ export function ProductionStatus({
   }
 
   if (episode.status === "failed") {
+    const provider = providerProblem(episode.error);
     return (
       <div className="panel overflow-hidden">
         <div className="border-b border-white/[0.07] p-5">
           <Badge tone="danger">{statusLabel(episode.status)}</Badge>
           <h2 className="display mt-3 text-[1.45rem] leading-tight text-cream">
-            The line stopped.
+            {provider?.title ?? "The line stopped."}
           </h2>
           <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
-            An agent raised an error and the room paused where it stood.
+            {provider
+              ? "Nothing already made is lost. Fix the account, then retry from the checkpoint."
+              : "An agent raised an error and the room paused where it stood."}
           </p>
           {episode.error ? (
             <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-rose/20 bg-black/35 p-3 font-mono text-[0.62rem] leading-relaxed text-rose/90">
@@ -332,4 +335,13 @@ function ClosedCard({ episode }: { episode: EpisodeSummary }) {
       </div>
     </div>
   );
+}
+
+/** Provider refusals the director can fix (see core/provider_errors.py). */
+function providerProblem(error?: string | null): { title: string } | null {
+  if (!error) return null;
+  if (error.startsWith("Out of credit")) return { title: "Out of credit." };
+  if (error.startsWith("Usage limit reached")) return { title: "Usage limit reached." };
+  if (error.includes("rejected the API key")) return { title: "The API key was refused." };
+  return null;
 }

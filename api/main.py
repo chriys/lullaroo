@@ -13,14 +13,16 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from api.routes import router
 from core.config import get_settings
 from core.llm import LLMGateway
 from core.logging import configure_logging, get_logger
+from core.provider_errors import ProviderError
 from graph.build import build_graph
 from graph.runner import RunManager
 from graph.runtime import Runtime
@@ -110,6 +112,13 @@ def create_app() -> FastAPI:
         expose_headers=["Content-Disposition", "X-Spoken-Text"],
     )
     app.include_router(router)
+
+    @app.exception_handler(ProviderError)
+    async def provider_refused(request: Request, exc: ProviderError) -> JSONResponse:
+        # No credit, quota or a bad key: tell the director what to fix.
+        status = {"credit": 402, "limit": 429, "key": 401}[exc.kind]
+        message = str(exc.restated("try again"))
+        return JSONResponse(status_code=status, content={"detail": message})
 
     @app.get("/")
     async def index() -> dict[str, str]:
