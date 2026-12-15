@@ -212,7 +212,7 @@ async def config(request: Request) -> dict[str, Any]:
         "version": settings.app_version,
         "features": settings.feature_flags(),
         "engine": {
-            "provider": settings.llm_provider,
+            "provider": settings.active_llm_provider,
             "model": settings.llm_name,
             "tts_model": settings.tts_model,
             "tts_provider": settings.resolved_tts_provider,

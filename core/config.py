@@ -39,9 +39,11 @@ class Settings(BaseSettings):
     require_user_keys: bool = True
 
     # ------------------------------------------------------------------ LLM
-    # `deepseek` is the default.  Point `llm_provider` at `openai` or `custom`
-    # to swap models without touching any agent code.
-    llm_provider: Literal["deepseek", "openai", "custom"] = "deepseek"
+    # `auto` (default): DeepSeek when DEEPSEEK_API_KEY is set, otherwise Gemini
+    # (GEMINI_API_KEY or LLM_API_KEY; URL, model and reasoning effort default to
+    # the Gemini values below).  `deepseek`, `gemini`, `openai` or `custom`
+    # force one provider; with them LLM_MODEL / LLM_BASE_URL / LLM_API_KEY win.
+    llm_provider: Literal["auto", "deepseek", "gemini", "openai", "custom"] = "auto"
     llm_model: str | None = None
     llm_base_url: str | None = None
     llm_api_key: str | None = None
@@ -54,6 +56,12 @@ class Settings(BaseSettings):
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-chat"
+
+    gemini_api_key: str | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # Gemini models think by default; "low" keeps thinking from eating max_tokens.
+    gemini_reasoning_effort: str = "low"
 
     openai_api_key: str | None = None
     openai_model: str = "gpt-4.1-mini"
@@ -168,32 +176,69 @@ class Settings(BaseSettings):
 
     # ----------------------------------------------------------- LLM config
     @property
+    def active_llm_provider(self) -> str:
+        """The provider in use: ``auto`` picks DeepSeek if keyed, else Gemini."""
+        if self.llm_provider != "auto":
+            return self.llm_provider
+        return "deepseek" if self.deepseek_api_key else "gemini"
+
+    @property
+    def _auto_deepseek(self) -> bool:
+        # In auto mode the LLM_* overrides describe the Gemini fallback, so a
+        # DeepSeek key uses DeepSeek's own settings untouched.
+        return self.llm_provider == "auto" and bool(self.deepseek_api_key)
+
+    @property
     def llm_key(self) -> str:
-        if self.llm_provider == "deepseek":
+        provider = self.active_llm_provider
+        if self._auto_deepseek:
+            return self.deepseek_api_key or ""
+        if provider == "deepseek":
             return self.llm_api_key or self.deepseek_api_key or ""
-        if self.llm_provider == "openai":
+        if provider == "gemini":
+            return self.gemini_api_key or self.llm_api_key or ""
+        if provider == "openai":
             return self.llm_api_key or self.openai_api_key or ""
         return self.llm_api_key or ""
 
     @property
     def llm_endpoint(self) -> str:
+        provider = self.active_llm_provider
+        if self._auto_deepseek:
+            return self.deepseek_base_url
         if self.llm_base_url:
             return self.llm_base_url
-        if self.llm_provider == "deepseek":
+        if provider == "deepseek":
             return self.deepseek_base_url
-        if self.llm_provider == "openai":
+        if provider == "gemini":
+            return self.gemini_base_url
+        if provider == "openai":
             return "https://api.openai.com/v1"
         return ""
 
     @property
     def llm_name(self) -> str:
+        provider = self.active_llm_provider
+        if self._auto_deepseek:
+            return self.deepseek_model
         if self.llm_model:
             return self.llm_model
-        if self.llm_provider == "deepseek":
+        if provider == "deepseek":
             return self.deepseek_model
-        if self.llm_provider == "openai":
+        if provider == "gemini":
+            return self.gemini_model
+        if provider == "openai":
             return self.openai_model
         return "custom"
+
+    @property
+    def llm_effort(self) -> str | None:
+        """Reasoning effort sent with each call (None: provider default)."""
+        if self._auto_deepseek:
+            return None
+        if self.active_llm_provider == "gemini":
+            return self.llm_reasoning_effort or self.gemini_reasoning_effort or None
+        return self.llm_reasoning_effort or None
 
     @property
     def is_demo(self) -> bool:
@@ -262,7 +307,7 @@ class Settings(BaseSettings):
             "images": self.images_available,
             "demo": self.is_demo,
             "model": self.llm_name,
-            "provider": self.llm_provider,
+            "provider": self.active_llm_provider,
             "user_keys": self.keys_from_user,
         }
 

@@ -126,7 +126,7 @@ class LLMGateway:
                 timeout=self.settings.llm_timeout_seconds,
                 max_retries=2,
                 streaming=False,
-                reasoning_effort=self.settings.llm_reasoning_effort or None,
+                reasoning_effort=self.settings.llm_effort,
             )
         return self._client
 

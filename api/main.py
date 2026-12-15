@@ -77,7 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info(
         "Lullaroo ready · user_keys=%s provider=%s model=%s demo=%s tts=%s images=%s",
         settings.keys_from_user,
-        settings.llm_provider,
+        settings.active_llm_provider,
         settings.llm_name,
         settings.is_demo,
         settings.tts_available,

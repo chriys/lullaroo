@@ -71,7 +71,8 @@ ffmpeg -version
 # 1. configure (everything has a working default)
 cp .env.example .env
 # Optional, for a live production:
-#   DEEPSEEK_API_KEY   — outlines, scripts, critiques
+#   DEEPSEEK_API_KEY   — outlines, scripts, critiques (used first when set)
+#   GEMINI_API_KEY     — otherwise Gemini (gemini-3.5-flash-lite, effort low)
 #   ELEVENLABS_API_KEY — cinematic narration (default provider)
 #   GOOGLE_TTS_API_KEY — Google Cloud Chirp 3 HD narration (alternative)
 #   FAL_KEY            — Flux.1 Schnell stills
@@ -216,8 +217,8 @@ Copy `.env.example` to `.env`. The important switches:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `deepseek` | `deepseek`, `openai`, or `custom` |
-| `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` | — | Text generation (DeepSeek is default) |
+| `LLM_PROVIDER` | `auto` | `auto` (DeepSeek if its key is set, else Gemini), `deepseek`, `gemini`, `openai`, or `custom` |
+| `DEEPSEEK_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY` | — | Text generation (DeepSeek takes precedence over Gemini) |
 | `TTS_PROVIDER` | `elevenlabs` | Default narrator: `elevenlabs` or `google_chirp3` (overridable per episode) |
 | `ELEVENLABS_API_KEY` | — | Enables ElevenLabs narration with acting tags |
 | `GOOGLE_TTS_API_KEY` | — | Enables Google Cloud Chirp 3 HD narration |

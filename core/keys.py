@@ -78,6 +78,7 @@ class UserKeys(BaseModel):
             "llm_model": self.llm_model or None,
             "llm_reasoning_effort": self.llm_reasoning_effort or None,
             "deepseek_api_key": None,
+            "gemini_api_key": None,
             "openai_api_key": None,
             "elevenlabs_api_key": self.elevenlabs_api_key or None,
             "google_tts_api_key": self.google_tts_api_key or None,
