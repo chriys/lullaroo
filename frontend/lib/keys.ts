@@ -1,4 +1,4 @@
-import type { StudioConfig, TTSProviderId } from "./types";
+import type { FeatureFlags, StudioConfig, TTSProviderId } from "./types";
 
 /**
  * The director's own provider keys ("bring your own key").
@@ -137,15 +137,37 @@ export function keyHeaders(keys: UserKeys = loadKeys()): Record<string, string> 
   return headers;
 }
 
+export type KeySource = "yours" | "shared" | null;
+
+/** Where the key for each part comes from, given the studio's key mode. */
+export function keySources(
+  features: FeatureFlags | undefined,
+  keys: UserKeys,
+): { mode: string; llm: KeySource; tts: KeySource; voice: (id: TTSProviderId) => KeySource } {
+  const mode = features?.key_mode ?? (features?.user_keys ? "user" : "server");
+  const server = mode === "fallback" ? features?.server_keys : undefined;
+  const ownVoice = hasVoiceKey(keys);
+  return {
+    mode,
+    llm: hasLlmKey(keys) ? "yours" : server?.llm ? "shared" : null,
+    tts: ownVoice ? "yours" : server?.elevenlabs || server?.google_chirp3 ? "shared" : null,
+    // Your narration keys replace the shared ones as a set (no mixing engines).
+    voice: (id) =>
+      hasVoiceKey(keys, id) ? "yours" : !ownVoice && server?.[id] ? "shared" : null,
+  };
+}
+
 /**
- * When the studio runs on each director's own keys, narration engines are
- * available only if this browser holds a key for them.
+ * When directors bring keys (user or fallback mode), a narration engine is
+ * available if this browser holds its key or, in fallback mode, the studio
+ * shares one.
  */
 export function withUserKeys(config: StudioConfig, keys: UserKeys = loadKeys()): StudioConfig {
-  if (!config.features.user_keys || !config.tts) return config;
+  const sources = keySources(config.features, keys);
+  if (sources.mode === "server" || !config.tts) return config;
   const providers = config.tts.providers.map((provider) => ({
     ...provider,
-    available: hasVoiceKey(keys, provider.id),
+    available: sources.voice(provider.id) !== null,
   }));
   const preferred = providers.find((item) => item.id === config.tts.default_provider);
   const fallback = providers.find((item) => item.available);

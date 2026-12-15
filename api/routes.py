@@ -98,21 +98,36 @@ def _runtime(request: Request) -> Any:
 
 
 def _user_keys(request: Request, *, llm: bool = True, tts: bool = True) -> UserKeys | None:
-    """The director's own keys, or None when the server's keys apply.
+    """The director's own keys, or None when the server's keys apply as they are.
 
-    When the server requires user keys, a request without the keys this action
-    needs is refused before anything is created or spent.
+    ``user`` mode refuses a request without the keys this action needs;
+    ``fallback`` mode refuses only when the server has no key to fill the gap.
+    Either way the refusal comes before anything is created or spent.
     """
-    if not _runtime(request).settings.keys_from_user:
+    settings = _runtime(request).settings
+    mode = settings.resolved_key_mode
+    if mode == "server":
         return None
     keys = UserKeys.from_headers(request.headers)
-    gaps = keys.missing(llm=llm, tts=tts)
+    if mode == "user":
+        gaps = keys.missing(llm=llm, tts=tts)
+    else:
+        merged = keys.apply(settings)
+        gaps = []
+        if llm and not merged.llm_key:
+            gaps.append("an LLM key, URL and model")
+        if tts and not merged.tts_available:
+            gaps.append("an ElevenLabs or Google TTS key")
+        if not gaps and keys.is_empty:
+            return None  # the shared server keys cover everything
     if gaps:
+        shared = " (this studio has no shared one)" if mode == "fallback" else ""
         raise HTTPException(
             status_code=401,
             detail=(
                 "Add your own API keys in Settings to do this — missing "
                 + " and ".join(gaps)
+                + shared
                 + "."
             ),
         )
@@ -889,7 +904,7 @@ async def _speak_preview(
         )
         message = str(problem) if problem else f"Preview failed: {exc}"
         message = keys.redact(message) if keys else message
-        status = {"credit": 402, "limit": 429, "key": 401}[problem.kind] if problem else 502
+        status = {"credit": 402, "limit": 429, "key": 401, "busy": 503}[problem.kind] if problem else 502
         raise HTTPException(status_code=status, detail=message) from exc
     finally:
         out_path.unlink(missing_ok=True)

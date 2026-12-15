@@ -75,8 +75,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.manager = manager
 
     logger.info(
-        "Lullaroo ready · user_keys=%s provider=%s model=%s demo=%s tts=%s images=%s",
-        settings.keys_from_user,
+        "Lullaroo ready · key_mode=%s provider=%s model=%s demo=%s tts=%s images=%s",
+        settings.resolved_key_mode,
         settings.active_llm_provider,
         settings.llm_name,
         settings.is_demo,
@@ -116,7 +116,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(ProviderError)
     async def provider_refused(request: Request, exc: ProviderError) -> JSONResponse:
         # No credit, quota or a bad key: tell the director what to fix.
-        status = {"credit": 402, "limit": 429, "key": 401}[exc.kind]
+        status = {"credit": 402, "limit": 429, "key": 401, "busy": 503}[exc.kind]
         message = str(exc.restated("try again"))
         return JSONResponse(status_code=status, content={"detail": message})
 

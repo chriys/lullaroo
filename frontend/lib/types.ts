@@ -338,8 +338,19 @@ export interface FeatureFlags {
   demo: boolean;
   model: string;
   provider: string;
-  /** Provider calls use each director's own keys (Settings), not the server's. */
+  /** Every director must bring their own keys (no shared fallback). */
   user_keys?: boolean;
+  /** user: own keys only · fallback: own keys, else the server's · server: server's only. */
+  key_mode?: "user" | "fallback" | "server";
+  /** Shared server keys a director may fall back on (fallback mode only). */
+  server_keys?: ServerKeys;
+}
+
+export interface ServerKeys {
+  llm: boolean;
+  elevenlabs: boolean;
+  google_chirp3: boolean;
+  images: boolean;
 }
 
 export interface StudioConfig {

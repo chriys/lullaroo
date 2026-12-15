@@ -19,7 +19,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
-import { withUserKeys } from "@/lib/keys";
+import { keySources, loadKeys, withUserKeys } from "@/lib/keys";
 import { cn, pluralize } from "@/lib/format";
 import type {
   Formula,
@@ -306,7 +306,7 @@ export function BriefComposer({
         </p>
       </div>
 
-      <KeysNotice userKeys={Boolean(config.features.user_keys)} className="mt-6 max-w-3xl" />
+      <KeysNotice features={config.features} className="mt-6 max-w-3xl" />
 
       <form onSubmit={onSubmit} className="mt-9 grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_390px]">
         <div className="space-y-8">
@@ -696,20 +696,17 @@ export function BriefComposer({
                         item.available ? "text-sage/80" : "text-amber/70",
                       )}
                     >
-                      {item.available
-                        ? config.features.user_keys
-                          ? "Your key is set"
-                          : "Key detected"
-                        : config.features.user_keys
-                          ? "Add your key in Settings"
-                          : `Needs ${item.env_var}`}
+                      {voiceLabel(config, item.id, item.available, item.env_var)}
                     </p>
                   </button>
                 );
               })}
             </div>
 
-            {activeProvider && !activeProvider.available && config.features.user_keys ? (
+            {activeProvider &&
+            !activeProvider.available &&
+            config.features.key_mode &&
+            config.features.key_mode !== "server" ? (
               <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[0.66rem] leading-relaxed text-amber/80">
                 You have no {activeProvider.label} key yet.{" "}
                 <Link href="/settings" className="underline underline-offset-2 hover:text-amber">
@@ -1011,4 +1008,19 @@ function BriefSkeleton() {
       </div>
     </div>
   );
+}
+
+/** Whose key would narrate with this engine, in words. */
+function voiceLabel(
+  config: StudioConfig,
+  id: TTSProviderId,
+  available: boolean,
+  envVar: string,
+): string {
+  const sources = keySources(config.features, loadKeys());
+  if (sources.mode === "server") return available ? "Key detected" : `Needs ${envVar}`;
+  const source = sources.voice(id);
+  if (source === "yours") return "Your key is set";
+  if (source === "shared") return "Shared studio key";
+  return "Add your key in Settings";
 }

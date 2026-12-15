@@ -36,6 +36,15 @@ function formHeaders(keys: UserKeys): Record<string, string> {
 
 export function KeysForm() {
   const { keys: saved, ready } = useUserKeys();
+  const [keyMode, setKeyMode] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .config()
+      .then((config) => setKeyMode(config.features.key_mode ?? null))
+      .catch(() => undefined);
+  }, []);
+  const optional = keyMode === "fallback";
   const [form, setForm] = useState<UserKeys>(EMPTY_KEYS);
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -119,8 +128,11 @@ export function KeysForm() {
           Run the studio on your own accounts
         </h1>
         <p className="pretty mt-2 max-w-2xl text-[0.86rem] leading-relaxed text-muted">
-          Episodes are written and narrated with your keys, so they use your quota. You need a
-          writing model and one narration engine; pictures are optional.
+          {optional
+            ? "Optional here: without your own keys, the studio's shared keys are used. Anything you add here is used instead, on your quota — a writing model, a narration engine, or both."
+            : keyMode === "server"
+              ? "This studio runs on its own shared keys, so keys entered here are not used."
+              : "Episodes are written and narrated with your keys, so they use your quota. You need a writing model and one narration engine; pictures are optional."}
         </p>
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-sage/20 bg-sage/[0.04] px-3.5 py-3 text-[0.72rem] leading-relaxed text-muted">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-sage" />
@@ -133,7 +145,7 @@ export function KeysForm() {
       </header>
 
       <section className="panel p-5 sm:p-6">
-        <StepTitle index="01" title="Writing model" status={hasLlmKey(form)} required />
+        <StepTitle index="01" title="Writing model" status={hasLlmKey(form)} required={!optional} />
         <div className="mt-4 flex flex-wrap gap-2">
           {LLM_PRESETS.map((item) => (
             <button
@@ -201,8 +213,8 @@ export function KeysForm() {
           index="02"
           title="Narration"
           status={hasVoiceKey(form)}
-          required
-          hint="At least one"
+          required={!optional}
+          hint={optional ? "Optional" : "At least one"}
         />
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
           <div>

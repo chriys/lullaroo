@@ -186,3 +186,50 @@ async def test_keyed_run_uses_user_keys_and_stores_none_of_them(tmp_path: Path) 
     with sqlite3.connect(settings.db_path) as db:
         dump = "\n".join(db.iterdump())
     assert LLM_SECRET not in dump and VOICE_SECRET not in dump
+
+
+# ------------------------------------------------------------ fallback mode
+def _request(settings: Settings, headers: dict[str, str] | None = None) -> Any:
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(runtime=SimpleNamespace(settings=settings))),
+        headers={key.lower(): value for key, value in (headers or {}).items()},
+    )
+
+
+def test_fallback_is_the_default_mode(tmp_path: Path) -> None:
+    assert Settings(_env_file=None, data_dir=tmp_path).resolved_key_mode == "fallback"
+    assert Settings(_env_file=None, require_user_keys=False).resolved_key_mode == "server"
+    assert Settings(_env_file=None, require_user_keys=True).resolved_key_mode == "user"
+
+
+def test_fallback_without_keys_uses_the_shared_server_keys(tmp_path: Path) -> None:
+    settings = server_settings(tmp_path, require_user_keys=None, key_mode="fallback")
+    assert _user_keys(_request(settings)) is None  # nothing to merge: server keys as they are
+
+
+def test_fallback_refuses_only_when_the_server_has_no_key_either(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    bare = Settings(_env_file=None, data_dir=tmp_path, key_mode="fallback", demo_mode="auto")
+    with pytest.raises(HTTPException) as caught:
+        _user_keys(_request(bare))
+    assert caught.value.status_code == 401
+    assert "no shared one" in caught.value.detail
+    with pytest.raises(HTTPException):
+        _user_keys(_request(bare), tts=False)
+
+
+def test_fallback_mixes_user_and_server_keys_part_by_part(tmp_path: Path) -> None:
+    settings = server_settings(tmp_path, require_user_keys=None, key_mode="fallback")
+    only_llm = UserKeys(llm_base_url="https://llm.example/v1", llm_api_key=LLM_SECRET, llm_model="m")
+    mixed = only_llm.apply(settings)
+    assert mixed.llm_key == LLM_SECRET and mixed.llm_endpoint == "https://llm.example/v1"
+    assert mixed.elevenlabs_api_key == "server-eleven" and mixed.fal_key == "server-fal"
+
+    only_voice = UserKeys(elevenlabs_api_key=VOICE_SECRET).apply(settings)
+    assert only_voice.llm_key == "server-deepseek"
+    assert only_voice.elevenlabs_api_key == VOICE_SECRET
+    assert only_voice.google_tts_api_key is None  # the user's narration, not a mix of engines
+
+    keys = _user_keys(_request(settings, {"X-ElevenLabs-API-Key": VOICE_SECRET}))
+    assert keys is not None and keys.elevenlabs_api_key == VOICE_SECRET

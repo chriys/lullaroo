@@ -6,47 +6,50 @@ import { useEffect, useState } from "react";
 
 import { useUserKeys } from "@/hooks/useUserKeys";
 import { api } from "@/lib/api";
-import { hasLlmKey, hasVoiceKey } from "@/lib/keys";
+import { keySources } from "@/lib/keys";
 import { cn } from "@/lib/format";
+import type { FeatureFlags } from "@/lib/types";
 
 /**
- * Tells the director which of their own keys an action still needs, when the
- * studio runs on each director's keys.  Renders nothing otherwise.
+ * Tells the director which keys an action still needs: ones they have not
+ * entered and the studio does not share.  Renders nothing otherwise.
  */
 export function KeysNotice({
   needs = { llm: true, tts: true },
-  userKeys,
+  features,
   className,
 }: {
   needs?: { llm?: boolean; tts?: boolean };
-  /** Pass when the page already knows the mode; fetched otherwise. */
-  userKeys?: boolean;
+  /** Pass when the page already has the config; fetched otherwise. */
+  features?: FeatureFlags;
   className?: string;
 }) {
   const { keys, ready } = useUserKeys();
-  const [mode, setMode] = useState<boolean | undefined>(userKeys);
+  const [flags, setFlags] = useState<FeatureFlags | undefined>(features);
 
   useEffect(() => {
-    if (userKeys !== undefined) {
-      setMode(userKeys);
+    if (features !== undefined) {
+      setFlags(features);
       return;
     }
     let cancelled = false;
     api
       .config()
       .then((config) => {
-        if (!cancelled) setMode(Boolean(config.features.user_keys));
+        if (!cancelled) setFlags(config.features);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [userKeys]);
+  }, [features]);
 
-  if (!ready || !mode) return null;
+  if (!ready || !flags) return null;
+  const sources = keySources(flags, keys);
+  if (sources.mode === "server") return null;
   const missing: string[] = [];
-  if (needs.llm && !hasLlmKey(keys)) missing.push("a writing model key");
-  if (needs.tts && !hasVoiceKey(keys)) missing.push("a narration key");
+  if (needs.llm && !sources.llm) missing.push("a writing model key");
+  if (needs.tts && !sources.tts) missing.push("a narration key");
   if (!missing.length) return null;
 
   return (
@@ -58,7 +61,9 @@ export function KeysNotice({
     >
       <KeyRound className="size-4 shrink-0 text-amber" />
       <p className="min-w-0 flex-1 text-[0.76rem] leading-relaxed text-cream/90">
-        This studio runs on your own API keys. Add {missing.join(" and ")} before you start.
+        {sources.mode === "fallback"
+          ? `This studio has no shared ${missing.length > 1 ? "keys" : "key"} for that. Add ${missing.join(" and ")} of your own before you start.`
+          : `This studio runs on your own API keys. Add ${missing.join(" and ")} before you start.`}
       </p>
       <Link
         href="/settings"

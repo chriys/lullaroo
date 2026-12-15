@@ -60,6 +60,10 @@ class UserKeys(BaseModel):
     def has_tts(self) -> bool:
         return bool(self.elevenlabs_api_key or self.google_tts_api_key)
 
+    @property
+    def is_empty(self) -> bool:
+        return not any(getattr(self, field) for field in type(self).model_fields)
+
     def missing(self, *, llm: bool, tts: bool) -> list[str]:
         gaps: list[str] = []
         if llm and not self.has_llm:
@@ -70,22 +74,34 @@ class UserKeys(BaseModel):
 
     # ------------------------------------------------------------ applying
     def apply(self, settings: Settings) -> Settings:
-        """Settings for one request or run: the user's keys, never the server's."""
-        update: dict[str, Any] = {
-            "llm_provider": "custom",
-            "llm_base_url": self.llm_base_url or None,
-            "llm_api_key": self.llm_api_key or None,
-            "llm_model": self.llm_model or None,
-            "llm_reasoning_effort": self.llm_reasoning_effort or None,
-            "deepseek_api_key": None,
-            "gemini_api_key": None,
-            "openai_api_key": None,
-            "elevenlabs_api_key": self.elevenlabs_api_key or None,
-            "google_tts_api_key": self.google_tts_api_key or None,
-            "fal_key": self.fal_key or None,
-        }
-        if settings.demo_mode != "on":
-            update["demo_mode"] = "off"
+        """Settings for one request or run.
+
+        In ``user`` mode only these keys are used, never the server's.  In
+        ``fallback`` mode each part (writing model, narration, pictures) uses
+        these keys when given and keeps the server's otherwise.
+        """
+        fallback = settings.resolved_key_mode == "fallback"
+        update: dict[str, Any] = {}
+        if self.has_llm or not fallback:
+            update.update(
+                {
+                    "llm_provider": "custom",
+                    "llm_base_url": self.llm_base_url or None,
+                    "llm_api_key": self.llm_api_key or None,
+                    "llm_model": self.llm_model or None,
+                    "llm_reasoning_effort": self.llm_reasoning_effort or None,
+                    "deepseek_api_key": None,
+                    "gemini_api_key": None,
+                    "openai_api_key": None,
+                }
+            )
+            if settings.demo_mode != "on":
+                update["demo_mode"] = "off"
+        if self.has_tts or not fallback:
+            update["elevenlabs_api_key"] = self.elevenlabs_api_key or None
+            update["google_tts_api_key"] = self.google_tts_api_key or None
+        if self.fal_key or not fallback:
+            update["fal_key"] = self.fal_key or None
         return settings.model_copy(update=update)
 
     def redact(self, text: str) -> str:

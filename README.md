@@ -318,22 +318,25 @@ can open the studio and see every series and episode.
 
 ### Bring your own key
 
-With `REQUIRE_USER_KEYS=true` (the default) each director opens **Settings**
-and enters their own writing-model key (any OpenAI-compatible API: Gemini,
-DeepSeek, OpenAI, Groq, OpenRouter, Mistral…), a narration key (ElevenLabs or
-Google Cloud TTS) and optionally a fal.ai key for pictures. **Test keys** checks
-each one with its cheapest call.
+Under **Settings** each director can enter their own writing-model key (any
+OpenAI-compatible API: Gemini, DeepSeek, OpenAI, Groq, OpenRouter, Mistral…), a
+narration key (ElevenLabs or Google Cloud TTS) and a fal.ai key for pictures.
+**Test keys** checks each one with its cheapest call. `KEY_MODE` decides whose
+keys pay:
+
+| `KEY_MODE` | Director with keys | Director without keys |
+| --- | --- | --- |
+| `fallback` (default) | their keys, part by part | the server's `.env` keys; refused only if the server has none either |
+| `user` | their keys only | refused (401) |
+| `server` | the server's keys (theirs are ignored) | the server's keys |
 
 - Keys live in that browser's `localStorage` and are sent as `X-LLM-*`,
   `X-ElevenLabs-API-Key`, `X-Google-TTS-API-Key` and `X-Fal-Key` headers.
 - The server never saves them: each run gets its own runtime built from the
   keys, held in memory until it pauses or ends; error messages are scrubbed.
-- Requests that need a provider are refused (401) without the keys they need,
-  so the server's own keys are never spent. Approving a gate or continuing an
-  interrupted run sends the keys again.
+- Approving a gate or continuing an interrupted run sends the keys again.
 - Series and episodes are still shared by everyone who can open the studio.
-
-Set `REQUIRE_USER_KEYS=false` to run on the server's `.env` keys instead.
+- The older `REQUIRE_USER_KEYS=true|false` still works (`user` / `server`).
 
 With sound design:
 

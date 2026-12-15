@@ -343,5 +343,6 @@ function providerProblem(error?: string | null): { title: string } | null {
   if (error.startsWith("Out of credit")) return { title: "Out of credit." };
   if (error.startsWith("Usage limit reached")) return { title: "Usage limit reached." };
   if (error.includes("rejected the API key")) return { title: "The API key was refused." };
+  if (error.includes("is temporarily unavailable")) return { title: "The provider is busy." };
   return null;
 }

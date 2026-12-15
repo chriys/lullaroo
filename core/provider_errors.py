@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Literal
 from urllib.parse import urlparse
 
-Kind = Literal["credit", "limit", "key"]
+Kind = Literal["credit", "limit", "key", "busy"]
 
 CREDIT_MARKERS = (
     "insufficient balance",
@@ -29,6 +29,8 @@ CREDIT_MARKERS = (
     "out of credits",
 )
 LIMIT_MARKERS = ("resource_exhausted", "rate limit", "rate_limit", "too many requests", "quota")
+BUSY_STATUSES = {500, 502, 503, 504, 529}
+BUSY_MARKERS = ("overloaded", "unavailable", "high demand")
 KEY_MARKERS = (
     "invalid api key",
     "invalid_api_key",
@@ -100,6 +102,8 @@ def classify(status: int | None, text: str) -> Kind | None:
         return "limit"
     if status in {401, 403} or any(marker in lowered for marker in KEY_MARKERS):
         return "key"
+    if status in BUSY_STATUSES or any(marker in lowered for marker in BUSY_MARKERS):
+        return "busy"
     return None
 
 
@@ -125,6 +129,11 @@ def explain(
             f"Usage limit reached on {provider} ({role}): the key hit its rate limit or "
             "daily free quota. Wait a little (free quotas reset daily) or upgrade the "
             f"plan, then {then}."
+        )
+    elif kind == "busy":
+        message = (
+            f"{provider} is temporarily unavailable ({role}): its servers are overloaded "
+            f"or down for a moment. Wait a minute, then {then}."
         )
     else:
         message = (

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,11 +32,17 @@ class Settings(BaseSettings):
     data_dir: Path = ROOT / "data" / "runtime"
 
     # --------------------------------------------------------- user keys
-    # On: every provider call (LLM, narration, images) uses the keys the
-    # director's browser sends; the server's own keys are ignored and requests
-    # without keys are refused.  Off: the server's keys below are used.
+    # Whose keys pay for provider calls (LLM, narration, images):
+    #   fallback (default): the director's own keys (Settings) where given,
+    #     the server's keys below for anything they left out; refused only
+    #     when neither has a key the action needs.
+    #   user: only the director's keys; the server's keys are never used.
+    #   server: only the server's keys; keys sent by browsers are ignored.
     # DEMO_MODE=on bypasses keys entirely (deterministic demo engine).
-    require_user_keys: bool = True
+    key_mode: Literal["fallback", "user", "server"] | None = None
+    # Older switch, still honoured when KEY_MODE is unset:
+    # true = user, false = server.
+    require_user_keys: bool | None = None
 
     # ------------------------------------------------------------------ LLM
     # `auto` (default): DeepSeek when DEEPSEEK_API_KEY is set, otherwise Gemini
@@ -293,11 +299,37 @@ class Settings(BaseSettings):
         return self.fal_key or ""
 
     @property
-    def keys_from_user(self) -> bool:
-        """Provider calls need the director's own keys (not the demo engine)."""
-        return self.require_user_keys and self.demo_mode != "on"
+    def resolved_key_mode(self) -> str:
+        """user, fallback or server (always server for the demo engine)."""
+        if self.demo_mode == "on":
+            return "server"
+        if self.key_mode:
+            return self.key_mode
+        if self.require_user_keys is not None:
+            return "user" if self.require_user_keys else "server"
+        return "fallback"
 
-    def feature_flags(self) -> dict[str, bool | str]:
+    @property
+    def keys_from_user(self) -> bool:
+        """Browsers' keys are read (user or fallback mode)."""
+        return self.resolved_key_mode != "server"
+
+    @property
+    def server_llm_available(self) -> bool:
+        return bool(self.llm_key)
+
+    def server_keys(self) -> dict[str, bool]:
+        """Which shared server keys a director may fall back on (fallback mode)."""
+        if self.resolved_key_mode != "fallback":
+            return {"llm": False, "elevenlabs": False, "google_chirp3": False, "images": False}
+        return {
+            "llm": self.server_llm_available,
+            "elevenlabs": self.tts_provider_available("elevenlabs"),
+            "google_chirp3": self.tts_provider_available("google_chirp3"),
+            "images": self.images_available,
+        }
+
+    def feature_flags(self) -> dict[str, Any]:
         return {
             "llm": not self.is_demo,
             "tts": self.tts_available,
@@ -308,7 +340,10 @@ class Settings(BaseSettings):
             "demo": self.is_demo,
             "model": self.llm_name,
             "provider": self.active_llm_provider,
-            "user_keys": self.keys_from_user,
+            # true when each director must bring keys (no shared fallback)
+            "user_keys": self.resolved_key_mode == "user",
+            "key_mode": self.resolved_key_mode,
+            "server_keys": self.server_keys(),
         }
 
 

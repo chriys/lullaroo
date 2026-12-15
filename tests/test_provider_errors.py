@@ -26,7 +26,8 @@ from tools.tts import TTSRequestError, TTSTool
         (401, '{"detail":{"status":"invalid_api_key"}}', "key"),  # ElevenLabs
         (403, "User is locked. Reason: Exhausted balance.", "credit"),  # fal.ai
         (403, "This API method requires billing to be enabled.", "credit"),  # Google
-        (500, "upstream timeout", None),
+        (503, "The model is overloaded. Please try again later.", "busy"),  # Gemini
+        (418, "teapot", None),
     ],
 )
 def test_providers_are_classified(status: int, text: str, kind: str | None) -> None:

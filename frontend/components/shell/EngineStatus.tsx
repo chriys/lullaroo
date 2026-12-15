@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useUserKeys } from "@/hooks/useUserKeys";
 import { api } from "@/lib/api";
-import { hasLlmKey, hasVoiceKey } from "@/lib/keys";
+import { keySources } from "@/lib/keys";
 import type { EngineConfig, HealthReport } from "@/lib/types";
 import { cn } from "@/lib/format";
 
@@ -38,16 +38,30 @@ export function EngineStatus({ engine }: { engine?: EngineConfig | null }) {
     };
   }, []);
 
-  const userKeys = health?.features.user_keys ?? false;
-  const demo = !userKeys && (health?.features.demo ?? false);
-  const provider = userKeys
+  const sources = keySources(health?.features, keys);
+  const ownLlm = sources.llm === "yours";
+  const byok = sources.mode !== "server";
+  const demo = !byok && (health?.features.demo ?? false);
+  const provider = ownLlm
     ? "your keys"
-    : (health?.features.provider ?? engine?.provider ?? "engine");
-  const model = userKeys
-    ? keys.llmModel || "not set"
-    : (health?.features.model ?? engine?.model ?? "offline");
-  const flags = userKeys
-    ? { llm: hasLlmKey(keys), tts: hasVoiceKey(keys), images: Boolean(keys.falKey) }
+    : sources.llm === "shared"
+      ? `shared · ${health?.features.provider ?? "engine"}`
+      : byok
+        ? "your keys"
+        : (health?.features.provider ?? engine?.provider ?? "engine");
+  const model = ownLlm
+    ? keys.llmModel
+    : sources.llm === "shared"
+      ? (health?.features.model ?? "")
+      : byok
+        ? "not set"
+        : (health?.features.model ?? engine?.model ?? "offline");
+  const flags = byok
+    ? {
+        llm: Boolean(sources.llm),
+        tts: Boolean(sources.tts),
+        images: Boolean(keys.falKey) || Boolean(health?.features.server_keys?.images),
+      }
     : health?.features;
   const live = online === true;
 

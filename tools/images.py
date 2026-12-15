@@ -349,7 +349,7 @@ class ImageTool:
                         role="pictures",
                         then="regenerate the visuals",
                     )
-                    if problem is not None and problem.kind == "limit":
+                    if problem is not None and problem.kind in {"limit", "busy"}:
                         problem = None  # transient: keep trying the next scenes
             if not generated:
                 still = await asyncio.to_thread(
