@@ -1,6 +1,8 @@
 # Single-VM production topology.  The API is stateful (SQLite, checkpoints,
 # local artifacts) and assumes one replica.  Caddy is the only public entry:
-# /api/* goes to the API, everything else to the studio.
+# /api/* goes to the API, everything else to the studio.  The API and studio
+# publish no host ports (Caddy reaches them on the compose network), so other
+# apps on the server can keep using 3000 and 8000.
 #
 #   cp .env.prod.example .env         # fill in keys, SITE_ADDRESS, URLs
 #   docker compose up -d --build      # caddy + studio + api, narration only
@@ -29,8 +31,6 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
     volumes:
       - lullaroo-data:/data
-    ports:
-      - "127.0.0.1:8000:8000"
     restart: unless-stopped
     stop_grace_period: 30s
 
@@ -76,8 +76,6 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost/api}
     environment:
       API_INTERNAL_URL: http://api:8000/api
-    ports:
-      - "127.0.0.1:3000:3000"
     depends_on:
       - api
     restart: unless-stopped
