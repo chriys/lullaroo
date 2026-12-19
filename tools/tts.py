@@ -217,6 +217,10 @@ class TTSTool:
             # Same seed per voice: a character sounds like itself from line to line.
             "seed": _voice_seed(voice),
         }
+        if model.startswith("eleven_v3"):
+            # v3 offers Creative (0), Natural (0.5) and Robust (1): Natural keeps one
+            # steady, human delivery across hundreds of separate requests.
+            payload["voice_settings"]["stability"] = 0.5
         if not model.startswith("eleven_v3"):
             # Older models shape intonation from the surrounding lines (v3 does not
             # accept these fields).
@@ -443,6 +447,7 @@ class TTSTool:
                     "text": segment.text,
                     "direction": segment.direction,
                     "pause_after_ms": segment.pause_after_ms,
+                    "kind": segment.kind,
                     "chunks": [
                         str(path.relative_to(episode_dir))
                         for path, clip in zip(chunk_paths, clips[-len(chunk_paths):], strict=True)
@@ -464,7 +469,9 @@ class TTSTool:
         positions = assembly.stage_positions(
             [clip.speaker for clip in clips],
             narrator_names=NARRATOR_SPEAKERS,
-            centred=single_narrator,
+            # One narrator reads every role: a fixed place per character still
+            # tells the listener who is talking.
+            centred=False,
         )
         placed_paths = [work_dir / f"p-{number:04d}.wav" for number in range(len(clips))]
         lengths = await assembly.gather_limited(
@@ -492,14 +499,18 @@ class TTSTool:
             ends[clip.segment] = cursor
             if nxt is None:
                 continue
+            meta = segment_meta[clip.segment]
             if nxt.segment == clip.segment:
                 gap = assembly.CHUNK_GAP
+            elif meta["kind"] == "announce":
+                gap = assembly.ANNOUNCE_GAP
             else:
-                meta = segment_meta[clip.segment]
                 gap = assembly.gap_after(
                     int(meta["pause_after_ms"] or 0),
                     scale=style.pause_scale,
-                    same_speaker=nxt.speaker == clip.speaker,
+                    # An announcement opens a new turn, even after the narrator.
+                    same_speaker=nxt.speaker == clip.speaker
+                    and segment_meta[nxt.segment]["kind"] != "announce",
                 )
             gap_path = work_dir / f"gap-{int(round(gap * 1000)):05d}.wav"
             parts.append(await assembly.silence(gap_path, gap))

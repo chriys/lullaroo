@@ -4,17 +4,38 @@ from __future__ import annotations
 
 from agents.base import AgentContext, series_block, system_for
 from agents.demo import demo_tts_script
-from agents.tts_utils import normalize_tts_script
+from agents.tts_utils import (
+    ScriptLine,
+    announce_speakers,
+    normalize_tts_script,
+    parse_script_lines,
+    segments_from_lines,
+)
+from core.llm import LLMError
+from core.logging import get_logger
 from core.voices import (
     default_narrator_voice,
     narration_style,
     normalize_provider,
-    provider_label,
-    provider_voices,
     resolve_cast,
     voice_meta,
 )
-from memory.models import CharacterBible, EpisodeBrief, SeriesBible, TTSScript
+from memory.models import (
+    CharacterBible,
+    EpisodeBrief,
+    LineDirections,
+    SeriesBible,
+    TTSScript,
+)
+
+logger = get_logger("lullaroo.voice_adapter")
+
+
+def title_of(script: str) -> str:
+    return next(
+        (line[2:].strip() for line in script.splitlines() if line.startswith("# ")),
+        "Episode",
+    )
 
 ROLE = "Style & Voice Adapter"
 DETAIL = """You are the audio director preparing a script for a cinematic text-to-speech
@@ -72,112 +93,81 @@ async def run(
     cast["NARRATOR"] = narrator
 
     if ctx.demo:
-        title = next(
-            (
-                line[2:].strip()
-                for line in script.splitlines()
-                if line.startswith("# ")
-            ),
-            "Episode",
-        )
         return demo_tts_script(
             script,
-            title,
+            title_of(script),
             characters,
             provider=provider_id,
             voice_map=cast,
             narrator_voice=narrator,
             single_narrator=single_narrator,
+            announce=brief.announce_speakers,
         )
 
-    legal = ", ".join(voice.id for voice in provider_voices(provider_id))
+    lines = parse_script_lines(script)
+    if not lines:
+        lines = [ScriptLine(speaker="NARRATOR", text=title_of(script))]
+    numbered = "\n".join(
+        f"{number}. {line.speaker}: {line.text}"
+        + (f"  ({line.hint})" if line.hint else "")
+        + ("  [new scene before this line]" if line.scene_break else "")
+        for number, line in enumerate(lines, start=1)
+    )
     if single_narrator:
-        cast_block = (
-            f"- NARRATOR: {narrator} (performs every role in the episode)"
-        )
         style = narration_style(brief.narration_style)
         mode_block = (
-            "SINGLE NARRATOR MODE\n"
-            "One narrator performs every role. Every segment uses the "
-            f"narrator voice id {narrator}.\n"
+            "ONE NARRATOR performs every role. "
             f"{style.direction}\n"
-            "Keep the character name as the speaker label. Separate people through direction "
-            "only: add a register cue — \"lower masculine register\", \"lighter feminine "
-            "register\", \"neutral register\" — plus the emotion, so pitch, pace and presence "
-            "shift between characters.\n"
-        )
-        voice_rule = (
-            "- Every segment uses the narrator voice id. Keep the speaker label; the "
-            "direction carries the character shift."
+            "Keep the delivery natural and steady from line to line: shift register only "
+            "lightly between characters (\"slightly lower register\", \"slightly lighter "
+            "register\") and keep the same pace — no sudden whispers, shouts or tempo jumps "
+            "unless the line truly demands it.\n"
         )
     else:
-        voices = "\n".join(
-            _voice_line(
-                provider_id,
-                cast.get(character.name.upper())
-                or cast.get(character.id)
-                or default_narrator_voice(provider_id),
-                character.speech_patterns or character.role,
-            )
-            for character in characters.characters
-        )
-        cast_block = f"{voices}\n- NARRATOR: {narrator} (always)"
-        mode_block = ""
-        voice_rule = (
-            "- Use the exact voice id mapped to each speaker. Never invent, swap or reuse a "
-            f"voice. Legal ids: {legal}. The narrator never voices a character and vice versa."
-        )
+        mode_block = "Each character has their own voice; the narrator stays steady.\n"
 
     user = f"""SERIES BIBLE (tone)
 {series_block(series)}
 
-NARRATION PROVIDER
-{provider_label(provider_id)} · every voice id below is legal only for this provider.
-
-CAST AND VOICE MAP
-{cast_block}
-
 {mode_block}PERFORMANCE VOCABULARY
 {PERFORMANCE_VOCABULARY}
 
-EPISODE BRIEF
-{brief.model_dump_json(indent=2)}
-
 {delivery_notes and "DELIVERY NOTES FROM THE DIRECTOR" + chr(10) + delivery_notes or ""}
 
-SCRIPT
-{script}
+NUMBERED SCRIPT (the exact words that will be spoken — you do not change them)
+{numbered}
 
 TASK
-Convert the script into a TTS performance script.
-- Every spoken line in the script must appear in exactly one segment. Do not rewrite dialogue.
-{voice_rule}
-- Merge consecutive lines from the same speaker into one segment.
-- Split long speeches at sentence boundaries into 1–3 sentence segments.
-- Scene headings and parentheticals are NEVER spoken. Never include `(SFX: ...)`
-  lines in segments; a separate sound-design pass renders them.
-- Every segment needs a short emotional direction (max 10 words) chosen from the
-  performance vocabulary, e.g. "whispered, afraid, close" or "cold, clipped fury".
-  The direction drives real acting: whispers, breath, pitch and pace. Vary it line to line;
-  never repeat one flat note for a whole scene.
-- 25–45 segments for a 15-minute episode; scale proportionally for other lengths.
-- pause_after_ms: 200–500 between dialogue lines; 900–1400 at scene changes; never > 1800.
-- speaker is the character name in capitals, or NARRATOR.
-- Title is the episode title.
-- Preserve the cliffhanger as the final spoken segment.
-Return the complete TTS script."""
-    result = await ctx.llm.generate_json(
-        node="style_voice_adapter",
-        system=system_for(ROLE, SINGLE_DETAIL if single_narrator else DETAIL),
-        user=user,
-        schema=TTSScript,
-        temperature=0.3,
-        max_tokens=8000,
-    )
-    if not result.title:
-        result.title = "Episode"
+Direct the delivery of every numbered line. Return {{"lines": [...]}} with one entry
+per line number:
+- n: the line number.
+- direction: a short acting note (max 10 words) from the performance vocabulary, e.g.
+  "warm, steady" or "quiet, uneasy". Respect the writer's note in parentheses.
+  Favour a constant, natural tone; reserve strong colours for the strongest moments.
+- pause_after_ms: 250–450 between lines of a conversation, 600–900 after a narration
+  beat, 900–1400 before a new scene; never above 1800.
+Do not rewrite, add, merge or drop lines: the text is fixed."""
+    directions: dict[int, tuple[str, int | None]] = {}
+    try:
+        result = await ctx.llm.generate_json(
+            node="style_voice_adapter",
+            system=system_for(ROLE, SINGLE_DETAIL if single_narrator else DETAIL),
+            user=user,
+            schema=LineDirections,
+            temperature=0.3,
+            max_tokens=8000,
+        )
+        directions = {
+            item.n: (item.direction.strip(), item.pause_after_ms) for item in result.lines
+        }
+    except LLMError as exc:
+        # Directions are polish; the words still go out exactly as written.
+        logger.warning("voice direction failed, using the writer's notes: %s", exc)
+    segments = segments_from_lines(lines, directions)
+    if brief.announce_speakers:
+        segments = announce_speakers(segments, characters)
     return normalize_tts_script(
-        result,
+        TTSScript(title=title_of(script), segments=segments),
         characters,
         provider=provider_id,
         voice_map=cast,

@@ -38,6 +38,9 @@ class CreateEpisodeRequest(BaseModel):
         default="documentary",
         description="How the narrator performs: documentary, theatrical or intimate.",
     )
+    announce_speakers: bool = Field(
+        default=True, description="The narrator says a character's name before they speak."
+    )
 
 
 class ConceptIdeasRequest(BaseModel):

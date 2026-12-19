@@ -63,6 +63,10 @@ class EpisodeBrief(BaseModel):
             "theatrical (big character shifts, dramatic pauses) or intimate (close, hushed)."
         ),
     )
+    announce_speakers: bool = Field(
+        default=True,
+        description="The narrator says a character's name before they speak.",
+    )
     single_narrator: bool = Field(
         default=True,
         description=(
@@ -354,6 +358,10 @@ class TTSSegment(BaseModel):
         description="Acting note that drives emotion; never spoken",
     )
     pause_after_ms: int = Field(default=280, ge=0, le=3000)
+    kind: Literal["line", "announce"] = Field(
+        default="line",
+        description="line: words from the script; announce: the narrator naming the next speaker",
+    )
 
 
 class TTSScript(BaseModel):
@@ -454,3 +462,13 @@ class ApprovalRecord(BaseModel):
     action: str
     notes: str = ""
     at: str = ""
+
+
+class LineDirection(BaseModel):
+    n: int = Field(description="line number from the numbered script")
+    direction: str = Field(default="", description="short acting note, max 10 words")
+    pause_after_ms: int | None = Field(default=None, ge=0, le=3000)
+
+
+class LineDirections(BaseModel):
+    lines: list[LineDirection] = Field(default_factory=list)

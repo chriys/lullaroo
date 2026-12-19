@@ -34,7 +34,7 @@ export function Transcript({
   return (
     <div className="panel p-5">
       <div className="flex items-center justify-between gap-3">
-        <p className="eyebrow text-amber/80">Transcript</p>
+        <p className="eyebrow text-amber/80">Script · read along</p>
         <label className="flex cursor-pointer items-center gap-2 font-mono text-[0.55rem] uppercase tracking-[0.12em] text-faint">
           <input
             type="checkbox"
@@ -45,7 +45,7 @@ export function Transcript({
           Follow audio
         </label>
       </div>
-      <ol ref={listRef} className="relative mt-3 max-h-[460px] space-y-1 overflow-y-auto pr-1">
+      <ol ref={listRef} className="relative mt-3 max-h-[min(70vh,720px)] space-y-1 overflow-y-auto pr-1">
         {timeline.map((line, index) => {
           const current = index === active;
           const narrator = isNarrator(line.speaker);

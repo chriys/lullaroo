@@ -45,30 +45,43 @@ export function VoiceView({ episode }: { episode: EpisodeSummary }) {
     );
   }
 
+  const mainPlayer = audio ? (
+    <AudioPlayer
+      src={mediaUrl(audio) ?? audio}
+      title={sfx?.available ? "Episode mix" : "Episode narration"}
+      subtitle={`${formatMinutes(episode.audio_duration)} · ${tts?.segment_count ?? 0} segments${
+        sfx?.count ? ` · ${pluralize(sfx.count, "SFX cue")}` : ""
+      }`}
+      durationHint={episode.audio_duration}
+      downloadHref={downloadUrl(episode.audio_url)}
+      timeline={timeline}
+      onTime={setTime}
+      controlRef={player}
+    />
+  ) : null;
+
   return (
     <div className="space-y-4">
-      {audio ? (
-        <AudioPlayer
-          src={mediaUrl(audio) ?? audio}
-          title={sfx?.available ? "Episode mix" : "Episode narration"}
-          subtitle={`${formatMinutes(episode.audio_duration)} · ${tts?.segment_count ?? 0} segments${
-            sfx?.count ? ` · ${pluralize(sfx.count, "SFX cue")}` : ""
-          }`}
-          durationHint={episode.audio_duration}
-          downloadHref={downloadUrl(episode.audio_url)}
-          timeline={timeline}
-          onTime={setTime}
-          controlRef={player}
-        />
-      ) : null}
-
       {audio && timeline.length ? (
-        <Transcript
-          timeline={timeline}
-          active={lineAt(timeline, time)}
-          onSeek={(seconds) => player.current?.playFrom(seconds)}
-        />
-      ) : null}
+        // Listen and read side by side: the player stays in view while the
+        // script beside it follows the audio line by line.
+        <div className="grid gap-4 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:items-start">
+          <div className="space-y-3 md:sticky md:top-24">
+            {mainPlayer}
+            <p className="px-1 text-[0.64rem] leading-relaxed text-faint">
+              The script on the right follows the audio. Click any line to hear it; the
+              coloured bands show who speaks when.
+            </p>
+          </div>
+          <Transcript
+            timeline={timeline}
+            active={lineAt(timeline, time)}
+            onSeek={(seconds) => player.current?.playFrom(seconds)}
+          />
+        </div>
+      ) : (
+        mainPlayer
+      )}
 
       {episode.narration_url && sfx?.available ? (
         <AudioPlayer

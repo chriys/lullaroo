@@ -503,6 +503,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         tts_provider=provider,
         voice_cast=voice_cast,
         narration_style=body.narration_style,
+        announce_speakers=body.announce_speakers,
     )
     return await _launch_episode(request, series_id=series_id, brief=brief, keys=keys)
 

@@ -3,7 +3,7 @@ export type TabId = "manuscript" | "outline" | "voice" | "picture" | "log";
 export const TABS: Array<{ id: TabId; label: string }> = [
   { id: "manuscript", label: "Manuscript" },
   { id: "outline", label: "Outline" },
-  { id: "voice", label: "Voice & cast" },
+  { id: "voice", label: "Listen & read" },
   { id: "picture", label: "Picture" },
   { id: "log", label: "Room log" },
 ];

@@ -534,27 +534,27 @@ def emotion_for(direction: str, text: str = "") -> str:
     return match[1] if match else "neutral"
 
 
+# Only tags that colour the voice without inserting sounds (a [chuckles] or
+# [sighs] tag adds a noise mid-sentence, heard as a hiccup in the narration).
 _ELEVENLABS_TAGS = {
-    "furious": "[angry]",
-    "fearful": "[nervous]",
     "sorrowful": "[sad]",
     "whispered": "[whispers]",
-    "amused": "[chuckles]",
-    "wistful": "[sighs]",
 }
 
 _ELEVENLABS_SETTINGS = {
-    # stability / style: lower stability + higher style = more emotionally alive.
-    "neutral": (0.42, 0.58),
-    "tender": (0.5, 0.5),
-    "wistful": (0.48, 0.55),
-    "amused": (0.32, 0.72),
-    "urgent": (0.3, 0.72),
-    "fearful": (0.28, 0.76),
-    "furious": (0.25, 0.78),
-    "sorrowful": (0.45, 0.6),
-    "whispered": (0.55, 0.45),
-    "commanding": (0.38, 0.65),
+    # stability / style.  A narration must keep one steady, natural tone: low
+    # stability makes the pace and timbre drift (heard as slow-downs and odd
+    # breaks), so emotion moves the settings only a little.
+    "neutral": (0.55, 0.35),
+    "tender": (0.55, 0.38),
+    "wistful": (0.55, 0.38),
+    "amused": (0.5, 0.42),
+    "urgent": (0.5, 0.42),
+    "fearful": (0.5, 0.42),
+    "furious": (0.5, 0.45),
+    "sorrowful": (0.55, 0.4),
+    "whispered": (0.6, 0.3),
+    "commanding": (0.52, 0.42),
 }
 
 
@@ -670,16 +670,18 @@ _GOOGLE_PERFORMANCE = {
     # rate multiplier, volume gain (dB).  Chirp 3 HD has no pitch control:
     # sending any non-zero ``pitch`` fails with INVALID_ARGUMENT, so the
     # request carries rate and gain only.
+    # Kept within a few percent: bigger rate swings sound like the narration
+    # slowing down and speeding up.
     "neutral": (1.0, 0.0),
-    "tender": (0.92, -1.0),
-    "wistful": (0.9, -1.5),
-    "amused": (1.05, 0.5),
-    "urgent": (1.18, 1.5),
-    "fearful": (1.12, 1.0),
-    "furious": (1.1, 2.5),
-    "sorrowful": (0.88, -1.5),
-    "whispered": (0.9, -4.0),
-    "commanding": (0.95, 2.0),
+    "tender": (0.97, -1.0),
+    "wistful": (0.96, -1.0),
+    "amused": (1.02, 0.5),
+    "urgent": (1.05, 1.0),
+    "fearful": (1.04, 0.5),
+    "furious": (1.04, 1.5),
+    "sorrowful": (0.96, -1.0),
+    "whispered": (0.97, -3.0),
+    "commanding": (0.99, 1.5),
 }
 
 

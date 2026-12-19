@@ -10,18 +10,17 @@ from __future__ import annotations
 import hashlib
 
 from agents.tts_utils import (
-    NARRATOR_NAMES,
-    SPEAKER_RE,
-    clean_spoken_text,
+    ScriptLine,
+    announce_speakers,
     normalize_tts_script,
-    split_sentences,
+    parse_script_lines,
+    segments_from_lines,
 )
 from core.utils import word_count
 from core.voices import (
     archetype_for,
     default_narrator_voice,
     resolve_cast,
-    resolve_character_voice,
 )
 from memory.models import (
     VOICE_ARCHETYPES,
@@ -39,7 +38,6 @@ from memory.models import (
     SceneVisual,
     SeriesBible,
     TTSScript,
-    TTSSegment,
 )
 
 TITLE_POOL = [
@@ -651,6 +649,7 @@ def demo_tts_script(
     voice_map: dict[str, str] | None = None,
     narrator_voice: str | None = None,
     single_narrator: bool = False,
+    announce: bool = True,
 ) -> TTSScript:
     cast = dict(voice_map or {})
     if not cast:
@@ -660,70 +659,12 @@ def demo_tts_script(
             {},
             single_narrator=single_narrator,
         )
-    narrator = narrator_voice or cast.get("NARRATOR") or default_narrator_voice(provider)
-    voice_by_name = {
-        character.name.upper(): cast.get(character.name.upper()) or cast.get(character.id)
-        for character in characters.characters
-    }
-    segments: list[TTSSegment] = []
-    pending_direction = ""
-    scene_break = False
-
-    def add(speaker: str, text: str, direction: str = "", pause: int = 320) -> None:
-        cleaned = clean_spoken_text(text)
-        if not cleaned:
-            return
-        upper = speaker.upper()
-        if upper in NARRATOR_NAMES:
-            resolved = "NARRATOR"
-            voice = narrator
-        elif single_narrator:
-            resolved = upper
-            voice = narrator
-        else:
-            resolved = upper
-            voice = voice_by_name.get(upper) or resolve_character_voice(provider, "neutral")
-        for chunk in split_sentences(cleaned, 700):
-            segments.append(
-                TTSSegment(
-                    id=len(segments) + 1,
-                    speaker=resolved,
-                    voice=voice,
-                    text=chunk,
-                    direction=direction,
-                    pause_after_ms=pause,
-                )
-            )
-
-    for raw_line in script.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("[SCENE") or line.startswith("["):
-            if segments:
-                segments[-1].pause_after_ms = 1000
-            scene_break = True
-            continue
-        if line.startswith("(") and line.endswith(")"):
-            parenthetical = line[1:-1].strip()
-            if parenthetical.lower().startswith("sfx:"):
-                # Sound cues are rendered by the sound-design pass, not performed.
-                pending_direction = ""
-            else:
-                pending_direction = parenthetical[:120]
-            continue
-        match = SPEAKER_RE.match(line)
-        if match:
-            speaker, text = match.group(1), match.group(2)
-        else:
-            speaker, text = "NARRATOR", line
-        pause = 950 if scene_break else 320
-        add(speaker, text, pending_direction, pause)
-        pending_direction = ""
-        scene_break = False
-
+    cast["NARRATOR"] = narrator_voice or cast.get("NARRATOR") or default_narrator_voice(provider)
+    segments = segments_from_lines(parse_script_lines(script))
     if not segments:
-        add("NARRATOR", title)
+        segments = segments_from_lines([ScriptLine(speaker="NARRATOR", text=title)])
+    if announce:
+        segments = announce_speakers(segments, characters)
     return normalize_tts_script(
         TTSScript(title=title, segments=segments),
         characters,

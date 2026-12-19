@@ -63,13 +63,27 @@ the Pronunciation Scout respells for a French voice, Google Chirp 3 HD switches 
 `fr-FR` voices and ElevenLabs' multilingual voices read the French text. Change the
 language in the series bible; the next episodes follow it.
 
+**Faithful to the script.** The words spoken are the script's words: the
+script is parsed line by line (scene markers, `(SFX: …)` cues and acting notes in
+parentheses are never read aloud) and the voice director only adds a delivery note
+and a pause per numbered line — it cannot rewrite, merge or drop a line. When the
+director's call fails, the writer's own notes are used.
+
+**Who is speaking.** One narrator performs every role, so by default the narrator
+says a character's name before their line whenever the speaker changes ("Mara."),
+unless the narration just named them. Turn it off per episode in the composer
+(*Narrator announces who speaks*). Delivery is kept steady — small rate and
+emotion changes, ElevenLabs v3 at its *Natural* stability — so the narration does
+not speed up, slow down or swing in tone from line to line.
+
 **Listening.** Lines are rendered one by one and then assembled (`tools/assembly.py`):
 each clip is resampled to 44.1 kHz, trimmed of the provider's silence and faded at the
 edges; each voice gets one gain so characters sit at the same level; characters get a
 fixed, subtle place in the stereo field (narrator centred); gaps follow the script's
 pauses, with a longer floor when the speaker changes; the track is normalised and
-encoded once. The episode's Voice tab shows coloured speaker bands on the player, who
-is speaking now, and a transcript that follows the audio — click a line to jump there.
+encoded once. The episode's **Listen & read** tab puts the player beside the script: coloured
+speaker bands, who is speaking now, and the script following the audio line by line —
+click a line to hear it.
 
 Existing databases migrate in place: the original Salt House bible becomes series
 `#1` and prior episodes are assigned to it automatically.

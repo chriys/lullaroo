@@ -39,6 +39,7 @@ MAX_BOOST_DB = 9.0
 MAX_CUT_DB = 9.0
 # Gaps (seconds)
 CHUNK_GAP = 0.16  # between pieces of one long line
+ANNOUNCE_GAP = 0.22  # the narrator's "Mara." and Mara's line
 SAME_SPEAKER_GAP = 0.28  # the same voice carrying on
 SPEAKER_CHANGE_GAP = 0.55  # a different voice answers
 MAX_GAP = 2.4
@@ -120,11 +121,13 @@ async def _run_capture(args: list[str], timeout: float = 120.0) -> str:
 
 
 # Trim leading/trailing silence (keeping a breath), then fade both edges.
+# The tail keeps more room than the head: soft word endings ("…souffle") fade
+# below the threshold and must never be cut.
 _TRIM_AND_FADE = (
-    "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.03,"
+    "silenceremove=start_periods=1:start_threshold=-55dB:start_silence=0.04,"
     "areverse,"
-    "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.06,"
-    "afade=t=in:d=0.035,"
+    "silenceremove=start_periods=1:start_threshold=-55dB:start_silence=0.15,"
+    "afade=t=in:d=0.06,"
     "areverse,"
     "afade=t=in:d=0.012"
 )

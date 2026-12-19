@@ -34,7 +34,7 @@ def test_unknown_style_falls_back_to_documentary() -> None:
 
 def test_documentary_keeps_the_original_settings() -> None:
     assert elevenlabs_performance("neutral", "documentary") == elevenlabs_performance("neutral")
-    assert elevenlabs_performance("neutral")["stability"] == 0.42
+    assert elevenlabs_performance("neutral")["stability"] == 0.55
     assert elevenlabs_speed(1.0, "documentary") == 1.0
     assert google_audio_config("neutral", 1.0, "documentary")["volumeGainDb"] == 0.0
 
@@ -83,7 +83,11 @@ def test_config_lists_the_styles_for_the_ui() -> None:
 
 
 async def test_renderer_sends_the_style_to_elevenlabs(tmp_path: Path) -> None:
-    tool = TTSTool(Settings(elevenlabs_api_key="test"))
+    tool = TTSTool(
+        Settings(
+            _env_file=None, elevenlabs_api_key="test", elevenlabs_model="eleven_multilingual_v2"
+        )
+    )
     sent: list[dict] = []
 
     async def fake_post(url: str, *, headers: dict, payload: dict, params=None) -> bytes:
@@ -100,3 +104,18 @@ async def test_renderer_sends_the_style_to_elevenlabs(tmp_path: Path) -> None:
     }
     assert intimate["speed"] < theatrical["speed"]
     assert intimate["stability"] > theatrical["stability"]
+
+
+async def test_eleven_v3_keeps_the_natural_stability(tmp_path: Path) -> None:
+    tool = TTSTool(Settings(_env_file=None, elevenlabs_api_key="test", elevenlabs_model="eleven_v3"))
+    sent: list[dict] = []
+
+    async def fake_post(url: str, *, headers: dict, payload: dict, params=None) -> bytes:
+        sent.append(payload)
+        return b"audio"
+
+    tool._post = fake_post  # type: ignore[method-assign]
+    for style in ("theatrical", "intimate", "documentary"):
+        await tool._speak("elevenlabs", "Hello.", "voice", tmp_path / f"{style}.mp3", "furious", style)
+    assert {payload["voice_settings"]["stability"] for payload in sent} == {0.5}
+    assert all("previous_text" not in payload for payload in sent)  # v3 refuses it

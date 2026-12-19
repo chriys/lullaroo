@@ -176,7 +176,7 @@ async def test_elevenlabs_request_carries_performance(tmp_path) -> None:
     assert out.read_bytes() == b"mp3-bytes"
     assert captured["url"].endswith("/text-to-speech/XB0fDUnXU5powFXDhCwa")
     assert captured["payload"]["text"].startswith("[whispers]")
-    assert captured["payload"]["voice_settings"]["style"] > 0.4
+    assert captured["payload"]["voice_settings"]["style"] < 0.4  # steady narration
     assert captured["headers"]["xi-api-key"] == "test"
 
 

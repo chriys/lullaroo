@@ -659,6 +659,7 @@ export interface CreateEpisodeInput {
   tts_provider?: TTSProviderId | null;
   narrator_voice?: string | null;
   narration_style?: NarrationStyleId;
+  announce_speakers?: boolean;
 }
 
 export interface ResumeInput {

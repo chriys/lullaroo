@@ -252,6 +252,8 @@ def _timeline(segments: list[Any]) -> list[dict[str, Any]]:
     for item in segments:
         if not isinstance(item, dict) or item.get("start") is None:
             continue
+        if item.get("kind") == "announce":
+            continue  # the narrator naming a speaker is not a script line
         lines.append(
             {
                 "speaker": str(item.get("speaker") or "NARRATOR"),

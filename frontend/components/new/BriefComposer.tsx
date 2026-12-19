@@ -70,6 +70,7 @@ export function BriefComposer({
   const [provider, setProvider] = useState<TTSProviderId>("elevenlabs");
   const [narratorVoice, setNarratorVoice] = useState("");
   const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>("documentary");
+  const [announceSpeakers, setAnnounceSpeakers] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -230,6 +231,7 @@ export function BriefComposer({
         tts_provider: provider,
         narrator_voice: narratorVoice || null,
         narration_style: narrationStyle,
+        announce_speakers: announceSpeakers,
       });
       toast({
         title: "Brief accepted.",
@@ -779,6 +781,24 @@ export function BriefComposer({
                 </div>
               </div>
             ) : null}
+
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.015] p-3.5 transition hover:border-white/15">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-[#e9b872]"
+                checked={announceSpeakers}
+                onChange={(event) => setAnnounceSpeakers(event.target.checked)}
+              />
+              <span>
+                <span className="block text-[0.82rem] text-cream/90">
+                  Narrator announces who speaks
+                </span>
+                <span className="mt-0.5 block text-[0.66rem] leading-relaxed text-muted">
+                  Before a character&apos;s line, the narrator says their name (“Mara.”) whenever
+                  the speaker changes — unless the narration just named them.
+                </span>
+              </span>
+            </label>
 
             <p className="mt-3 text-[0.64rem] leading-relaxed text-faint">
               One voice narrates the whole episode. The voice director shifts pitch, pace and
