@@ -1,10 +1,19 @@
 "use client";
 
 import { Download, Pause, Play, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import { Waveform } from "@/components/ui/Waveform";
 import { cn, formatClock } from "@/lib/format";
+import { lineAt, speakerColours, speakerName } from "@/lib/speakers";
+import type { TimelineLine } from "@/lib/types";
+
+import { SpeakerTimeline } from "./SpeakerTimeline";
+
+export interface PlayerControl {
+  /** Jump to ``seconds`` and play from there. */
+  playFrom: (seconds: number) => void;
+}
 
 export function AudioPlayer({
   src,
@@ -13,6 +22,9 @@ export function AudioPlayer({
   durationHint,
   downloadHref,
   compact = false,
+  timeline,
+  onTime,
+  controlRef,
 }: {
   src: string;
   title?: string;
@@ -20,6 +32,10 @@ export function AudioPlayer({
   durationHint?: number | null;
   downloadHref?: string;
   compact?: boolean;
+  /** Who speaks when: shows speaker bands and the current speaker. */
+  timeline?: TimelineLine[];
+  onTime?: (seconds: number) => void;
+  controlRef?: Ref<PlayerControl>;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -27,11 +43,16 @@ export function AudioPlayer({
   const [current, setCurrent] = useState(0);
   const [muted, setMuted] = useState(false);
   const [failed, setFailed] = useState(false);
+  const onTimeRef = useRef(onTime);
+  onTimeRef.current = onTime;
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const onTime = () => setCurrent(audio.currentTime);
+    const onTime = () => {
+      setCurrent(audio.currentTime);
+      onTimeRef.current?.(audio.currentTime);
+    };
     const onMeta = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
@@ -92,6 +113,22 @@ export function AudioPlayer({
     setCurrent(audio.currentTime);
   }
 
+  useImperativeHandle(controlRef, () => ({
+    playFrom(seconds: number) {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = Math.max(0, seconds);
+      setCurrent(audio.currentTime);
+      onTimeRef.current?.(audio.currentTime);
+      if (audio.paused) void audio.play().catch(() => setFailed(true));
+    },
+  }));
+
+  const lines = useMemo(() => timeline ?? [], [timeline]);
+  const colours = useMemo(() => speakerColours(lines), [lines]);
+  const active = lines.length ? lineAt(lines, current) : -1;
+  const speaking = active >= 0 ? lines[active].speaker : null;
+
   function toggleMute() {
     const audio = audioRef.current;
     if (!audio) return;
@@ -113,6 +150,21 @@ export function AudioPlayer({
               <p className="mt-1.5 truncate text-[0.72rem] text-muted">{subtitle}</p>
             ) : null}
           </div>
+          {lines.length ? (
+            <span
+              className={cn(
+                "ml-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[0.55rem] uppercase tracking-[0.14em] transition",
+                speaking ? "border-white/10 text-cream" : "border-transparent text-faint",
+              )}
+              aria-live="polite"
+            >
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: speaking ? colours.get(speaking) : "transparent" }}
+              />
+              {speaking ? speakerName(speaking) : playing ? "…" : ""}
+            </span>
+          ) : null}
           {downloadHref ? (
             <a
               href={downloadHref}
@@ -158,6 +210,21 @@ export function AudioPlayer({
             {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
           </button>
         </div>
+        {lines.length && !compact ? (
+          <SpeakerTimeline
+            timeline={lines}
+            duration={duration}
+            current={current}
+            active={active}
+            onSeek={(seconds) => {
+              const audio = audioRef.current;
+              if (!audio) return;
+              audio.currentTime = seconds;
+              setCurrent(seconds);
+              onTimeRef.current?.(seconds);
+            }}
+          />
+        ) : null}
         {failed ? (
           <p className="mt-2 text-[0.64rem] text-rose">
             The audio could not be loaded. The file may still be rendering.

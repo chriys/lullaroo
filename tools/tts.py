@@ -1,8 +1,8 @@
 """Narration rendering on ElevenLabs and Google Cloud Chirp 3 HD.
 
-Each TTS segment becomes its own mp3 (long lines are split under the provider's
-character limit), all segments are concatenated into a single episode track,
-and exact timings are measured with ffprobe.  When the chosen provider has no
+Each TTS segment becomes its own clip (long lines are split under the provider's
+character limit); ``tools.assembly`` trims, levels, places and joins the clips
+into one smooth track, and exact timings come from the joined clips.  When the chosen provider has no
 API key we generate timed silence instead, so the rest of the production line —
 especially the animated video — still runs end to end.
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -39,6 +40,7 @@ from core.voices import (
     emotion_for,
     google_audio_config,
     is_valid_voice,
+    localize_voice,
     narration_style,
     normalize_provider,
     provider_env,
@@ -48,13 +50,13 @@ from core.voices import (
     resolve_character_voice,
 )
 from memory.models import TTSSegment
-from tools.ffmpeg import FFmpegError, probe_duration, run_ffmpeg, write_silence
+from tools import assembly
+from tools.ffmpeg import probe_duration
 
 logger = get_logger("lullaroo.tts")
 
 LEAD_IN = 0.7
 TAIL = 1.1
-SAMPLE_RATE = 24000
 NARRATOR_SPEAKERS = {
     "NARRATOR",
     "NARRATION",
@@ -63,6 +65,10 @@ NARRATOR_SPEAKERS = {
     "V.O.",
     "ANNOUNCER",
 }
+
+
+def _voice_seed(voice: str) -> int:
+    return int(hashlib.sha1(voice.encode()).hexdigest()[:8], 16)
 
 
 def tts_provider_name(provider_id: str) -> str:
@@ -151,7 +157,6 @@ def _segment_voice(
 class TTSTool:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._silence_cache: dict[int, Path] = {}
         self._client: httpx.AsyncClient | None = None
 
     async def _http(self) -> httpx.AsyncClient:
@@ -186,7 +191,15 @@ class TTSTool:
         raise TTSRequestError(str(last_error), getattr(last_error, "status", 0))
 
     async def _elevenlabs_speech(
-        self, text: str, voice: str, out_path: Path, direction: str, style: str | None = None
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        direction: str,
+        style: str | None = None,
+        *,
+        previous_text: str = "",
+        next_text: str = "",
     ) -> None:
         key = self.settings.elevenlabs_api_key
         if not key:
@@ -201,7 +214,16 @@ class TTSTool:
                 **elevenlabs_performance(emotion, style),
                 "speed": elevenlabs_speed(self.settings.tts_speed, style),
             },
+            # Same seed per voice: a character sounds like itself from line to line.
+            "seed": _voice_seed(voice),
         }
+        if not model.startswith("eleven_v3"):
+            # Older models shape intonation from the surrounding lines (v3 does not
+            # accept these fields).
+            if previous_text:
+                payload["previous_text"] = previous_text
+            if next_text:
+                payload["next_text"] = next_text
         url = f"{self.settings.elevenlabs_base_url.rstrip('/')}/text-to-speech/{quote(voice, safe='')}"
         headers = {
             "xi-api-key": key,
@@ -219,6 +241,10 @@ class TTSTool:
             logger.warning("ElevenLabs model %s rejected; retrying with %s", model, fallback)
             payload["model_id"] = fallback
             payload["text"] = text
+            if previous_text:
+                payload["previous_text"] = previous_text
+            if next_text:
+                payload["next_text"] = next_text
             try:
                 audio = await self._post(url, headers=headers, payload=payload, params=params)
             except TTSRequestError as retry_exc:
@@ -239,7 +265,7 @@ class TTSTool:
         emotion = emotion_for(direction, text)
         locale = (
             "-".join(voice.split("-")[:2])
-            if voice.startswith("en-") and voice.count("-") >= 2
+            if re.match(r"^[a-z]{2,3}-[A-Z]{2}-", voice)
             else self.settings.google_tts_language_code
         )
         payload = {
@@ -270,11 +296,22 @@ class TTSTool:
         out_path: Path,
         direction: str,
         style: str | None = None,
+        *,
+        previous_text: str = "",
+        next_text: str = "",
     ) -> None:
         if provider == "google_chirp3":
             await self._google_speech(text, voice, out_path, direction, style)
         else:
-            await self._elevenlabs_speech(text, voice, out_path, direction, style)
+            await self._elevenlabs_speech(
+                text,
+                voice,
+                out_path,
+                direction,
+                style,
+                previous_text=previous_text,
+                next_text=next_text,
+            )
 
     async def preview(
         self,
@@ -285,6 +322,7 @@ class TTSTool:
         voice: str | None = None,
         narration_style_id: str | None = None,
         pronunciations: dict[str, str] | None = None,
+        language: str | None = None,
     ) -> str:
         """Speak a short sample so the director can hear a pronunciation.
 
@@ -301,22 +339,12 @@ class TTSTool:
         await self._speak(
             provider_id,
             spoken,
-            voice or default_narrator_voice(provider_id),
+            localize_voice(provider_id, voice or default_narrator_voice(provider_id), language),
             out_path,
             "",
             narration_style_id,
         )
         return spoken
-
-    async def _silence(self, directory: Path, seconds: float) -> Path:
-        key = max(50, int(round(seconds * 1000)))
-        if key not in self._silence_cache:
-            directory.mkdir(parents=True, exist_ok=True)
-            path = directory / f"{key:05d}ms.mp3"
-            if not path.exists():
-                await write_silence(path, key / 1000, sample_rate=SAMPLE_RATE)
-            self._silence_cache[key] = path
-        return self._silence_cache[key]
 
     async def synthesize(
         self,
@@ -328,6 +356,7 @@ class TTSTool:
         single_narrator: bool = False,
         narration_style_id: str | None = None,
         pronunciations: dict[str, str] | None = None,
+        language: str | None = None,
     ) -> SynthesisResult:
         provider_id = normalize_provider(
             provider or self.settings.resolved_tts_provider,
@@ -340,29 +369,40 @@ class TTSTool:
 
         audio_dir = episode_dir / "audio"
         segment_dir = audio_dir / "segments"
-        silence_dir = audio_dir / "_silence"
+        work_dir = audio_dir / "_work"
+        if work_dir.exists():
+            shutil.rmtree(work_dir)
         segment_dir.mkdir(parents=True, exist_ok=True)
-        silence_dir.mkdir(parents=True, exist_ok=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
 
-        concat_entries: list[tuple[str, int | None, bool, float]] = []
-        # (path, segment_index, is_pause, estimated_duration)
-        segment_meta: list[dict] = []
         failures = 0
         synthesized = 0
         pronounced = 0
 
-        lead_path = await self._silence(silence_dir, LEAD_IN)
-        concat_entries.append((str(lead_path), None, False, LEAD_IN))
-
+        # ---------------------------------------------------- 1. render lines
         spoken_segments = [seg for seg in segments if sanitize_for_speech(seg.text)]
         total = len(spoken_segments)
+        clips: list[assembly.Clip] = []
+        segment_meta: list[dict] = []
         for index, segment in enumerate(spoken_segments):
-            voice = _segment_voice(provider_id, segment, narrator, single_narrator)
+            voice = localize_voice(
+                provider_id,
+                _segment_voice(provider_id, segment, narrator, single_narrator),
+                language,
+            )
+            speaker = (segment.speaker or "NARRATOR").strip().upper()
             chunks = split_for_tts(segment.text, self.settings.tts_max_chars)
             chunk_paths: list[Path] = []
             for chunk_index, chunk in enumerate(chunks):
                 path = segment_dir / f"seg-{index:03d}-{chunk_index:02d}.mp3"
-                estimated = estimate_seconds(chunk)
+                clip = assembly.Clip(
+                    source=path,
+                    speaker=speaker,
+                    voice=voice,
+                    segment=index,
+                    spoken=False,
+                    estimate=estimate_seconds(chunk),
+                )
                 if available:
                     spoken, swaps = apply_pronunciations(chunk, pronunciations or {})
                     pronounced += swaps
@@ -374,8 +414,11 @@ class TTSTool:
                             path,
                             segment.direction,
                             narration_style_id,
+                            previous_text=_neighbour_text(spoken_segments, index, -1),
+                            next_text=_neighbour_text(spoken_segments, index, 1),
                         )
                         synthesized += 1
+                        clip.spoken = True
                     except TTSRequestError as exc:
                         problem = explain(
                             exc.status,
@@ -389,97 +432,100 @@ class TTSTool:
                             raise problem from exc
                         logger.warning("tts failed for segment %d: %s", index, exc)
                         failures += 1
-                        await write_silence(path, estimated, sample_rate=SAMPLE_RATE)
-                else:
-                    await write_silence(path, estimated, sample_rate=SAMPLE_RATE)
                 chunk_paths.append(path)
-                concat_entries.append((str(path), index, False, estimated))
-            pause_seconds = (
-                max(segment.pause_after_ms, 0) / 1000.0 * style.pause_scale
-            )
-            if pause_seconds > 0.02:
-                pause_path = await self._silence(silence_dir, pause_seconds)
-                concat_entries.append((str(pause_path), index, True, pause_seconds))
+                clips.append(clip)
             segment_meta.append(
                 {
                     "index": index,
                     "id": segment.id or index + 1,
-                    "speaker": segment.speaker,
+                    "speaker": speaker,
                     "voice": voice,
                     "text": segment.text,
                     "direction": segment.direction,
                     "pause_after_ms": segment.pause_after_ms,
-                    "chunks": [str(path.relative_to(episode_dir)) for path in chunk_paths],
+                    "chunks": [
+                        str(path.relative_to(episode_dir))
+                        for path, clip in zip(chunk_paths, clips[-len(chunk_paths):], strict=True)
+                        if clip.spoken
+                    ],
                 }
             )
             if (index + 1) % 12 == 0:
                 logger.info("tts progress %d/%d", index + 1, total)
 
-        tail_path = await self._silence(silence_dir, TAIL)
-        concat_entries.append((str(tail_path), None, False, TAIL))
+        # ------------------------------------- 2. condition, level and place
+        await assembly.gather_limited(
+            [
+                assembly.condition(clip, work_dir / f"c-{number:04d}.wav")
+                for number, clip in enumerate(clips)
+            ]
+        )
+        gains = assembly.voice_gains(clips)
+        positions = assembly.stage_positions(
+            [clip.speaker for clip in clips],
+            narrator_names=NARRATOR_SPEAKERS,
+            centred=single_narrator,
+        )
+        placed_paths = [work_dir / f"p-{number:04d}.wav" for number in range(len(clips))]
+        lengths = await assembly.gather_limited(
+            [
+                assembly.place(
+                    clip,
+                    placed_paths[number],
+                    gain_db=gains.get(clip.voice, 0.0),
+                    position=positions.get(clip.speaker, 0.0),
+                )
+                for number, clip in enumerate(clips)
+            ]
+        )
 
-        concat_file = audio_dir / "_concat.txt"
-        lines = []
-        for path, _, _, _ in concat_entries:
-            escaped = path.replace("'", "'\\''")
-            lines.append(f"file '{escaped}'")
-        concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # ------------------------------------------------ 3. space and time
+        parts: list[Path] = [await assembly.silence(work_dir / "lead.wav", LEAD_IN)]
+        cursor = LEAD_IN
+        starts: dict[int, float] = {}
+        ends: dict[int, float] = {}
+        for number, clip in enumerate(clips):
+            nxt = clips[number + 1] if number + 1 < len(clips) else None
+            starts.setdefault(clip.segment, cursor)
+            parts.append(placed_paths[number])
+            cursor += lengths[number]
+            ends[clip.segment] = cursor
+            if nxt is None:
+                continue
+            if nxt.segment == clip.segment:
+                gap = assembly.CHUNK_GAP
+            else:
+                meta = segment_meta[clip.segment]
+                gap = assembly.gap_after(
+                    int(meta["pause_after_ms"] or 0),
+                    scale=style.pause_scale,
+                    same_speaker=nxt.speaker == clip.speaker,
+                )
+            gap_path = work_dir / f"gap-{int(round(gap * 1000)):05d}.wav"
+            parts.append(await assembly.silence(gap_path, gap))
+            cursor += gap
+        parts.append(await assembly.silence(work_dir / "tail.wav", TAIL))
 
         narration_path = audio_dir / "narration.mp3"
-        await run_ffmpeg(
-            [
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(concat_file),
-                "-c:a",
-                "libmp3lame",
-                "-ar",
-                str(SAMPLE_RATE),
-                "-ac",
-                "1",
-                "-b:a",
-                "128k",
-                str(narration_path),
-            ],
-            timeout=600,
-        )
+        await assembly.join(parts, narration_path, workdir=work_dir)
         # Keep ``episode.mp3`` as the narration master until sound design
-        # replaces it with the mixed track.  Existing episodes and clients
-        # continue to resolve the same artifact.
+        # replaces it with the mixed track.
         audio_path = audio_dir / "episode.mp3"
         shutil.copy2(narration_path, audio_path)
-
-        # Measure real durations and build an accurate timing map.
-        durations: dict[str, float] = {}
-        for path, _, _, estimated in concat_entries:
-            try:
-                durations[path] = await probe_duration(path)
-            except FFmpegError:
-                durations[path] = estimated
-        cursor = 0.0
-        starts: dict[int, float] = {}
-        lengths: dict[int, float] = {}
-        for path, seg_index, is_pause, _ in concat_entries:
-            duration = durations[path]
-            if seg_index is not None:
-                starts.setdefault(seg_index, cursor)
-                if not is_pause:
-                    lengths[seg_index] = lengths.get(seg_index, 0.0) + duration
-            cursor += duration
+        shutil.rmtree(work_dir, ignore_errors=True)
 
         timed_segments = []
         for meta in segment_meta:
             index = meta["index"]
             start = starts.get(index, 0.0)
+            end = ends.get(index, start)
             timed_segments.append(
                 {
                     **{k: v for k, v in meta.items() if k != "index"},
+                    "pan": positions.get(meta["speaker"], 0.0),
                     "start": round(start, 3),
-                    "end": round(start + lengths.get(index, 0.0), 3),
-                    "duration": round(lengths.get(index, 0.0), 3),
+                    "end": round(end, 3),
+                    "duration": round(end - start, 3),
                 }
             )
 
@@ -496,9 +542,10 @@ class TTSTool:
             note = f"{failures} narration chunk(s) fell back to silence after TTS errors."
 
         logger.info(
-            "audio ready %.1fs, %d segments, provider=%s narration=%s",
+            "audio ready %.1fs, %d segments, %d voices, provider=%s narration=%s",
             duration,
             len(timed_segments),
+            len(gains),
             provider_id,
             narration,
         )
@@ -513,3 +560,11 @@ class TTSTool:
             model=model,
             pronounced=pronounced,
         )
+
+
+def _neighbour_text(segments: list[TTSSegment], index: int, step: int) -> str:
+    """The neighbouring line, as context for a natural delivery (never spoken)."""
+    other = index + step
+    if 0 <= other < len(segments):
+        return sanitize_for_speech(segments[other].text)[:400]
+    return ""

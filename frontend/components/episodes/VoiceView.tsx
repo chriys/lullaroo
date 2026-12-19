@@ -1,8 +1,11 @@
 "use client";
 
 import { AudioLines, Download, Mic2, VolumeX } from "lucide-react";
+import { useRef, useState } from "react";
 
-import { AudioPlayer } from "@/components/episodes/AudioPlayer";
+import { AudioPlayer, type PlayerControl } from "@/components/episodes/AudioPlayer";
+import { Transcript } from "@/components/episodes/Transcript";
+import { lineAt } from "@/lib/speakers";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { downloadUrl, episodeArtifact, mediaUrl } from "@/lib/api";
@@ -28,6 +31,9 @@ export function VoiceView({ episode }: { episode: EpisodeSummary }) {
   const sfx = episode.sfx;
   const providerMissing = tts?.provider_available === false;
   const narrationNote = tts?.note?.trim();
+  const timeline = tts?.timeline ?? [];
+  const player = useRef<PlayerControl>(null);
+  const [time, setTime] = useState(0);
 
   if (!tts && !audio) {
     return (
@@ -50,6 +56,17 @@ export function VoiceView({ episode }: { episode: EpisodeSummary }) {
           }`}
           durationHint={episode.audio_duration}
           downloadHref={downloadUrl(episode.audio_url)}
+          timeline={timeline}
+          onTime={setTime}
+          controlRef={player}
+        />
+      ) : null}
+
+      {audio && timeline.length ? (
+        <Transcript
+          timeline={timeline}
+          active={lineAt(timeline, time)}
+          onSeek={(seconds) => player.current?.playFrom(seconds)}
         />
       ) : null}
 

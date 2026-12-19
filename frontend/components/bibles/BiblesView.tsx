@@ -22,10 +22,12 @@ import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, initials, pluralize, relativeTime } from "@/lib/format";
-import type {
-  BiblesResponse,
-  Character,
-  SeriesBible,
+import {
+  SERIES_LANGUAGES,
+  type BiblesResponse,
+  type Character,
+  type SeriesBible,
+  type SeriesLanguage,
 } from "@/lib/types";
 
 type Tab = "series" | "cast";
@@ -335,6 +337,28 @@ export function BiblesView({ seriesId }: { seriesId: string }) {
                         patch({ season_length: Number(event.target.value) || 8 })
                       }
                     />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="series-language">
+                      Language
+                    </label>
+                    <select
+                      id="series-language"
+                      className="field"
+                      value={draft.language ?? "en"}
+                      onChange={(event) =>
+                        patch({ language: event.target.value as SeriesLanguage })
+                      }
+                    >
+                      {SERIES_LANGUAGES.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[0.62rem] text-faint">
+                      Applies to the next episodes: writing and voices.
+                    </p>
                   </div>
                   <div>
                     <label className="label" htmlFor="series-cadence">

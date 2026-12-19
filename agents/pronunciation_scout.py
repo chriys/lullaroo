@@ -22,6 +22,13 @@ already say right."""
 
 MAX_SUGGESTIONS = 8
 
+DETAIL_FR = """You prepare French scripts for a text-to-speech narrator speaking French. You
+spot the words a French voice is likely to mispronounce — foreign or invented names,
+English words inside French text, abbreviations, place names, liaisons a voice would miss —
+and write each as a respelling a French voice will read correctly, using French spelling
+conventions (e.g. Siobhan → Chivonne, Leicester → Lesteur). You never respell ordinary
+French words, and you leave alone any name a French voice would already say right."""
+
 
 def _in_script(term: str, script: str) -> bool:
     pattern = r"(?<!\w)" + re.escape(term).replace(r"\ ", r"\s+") + r"(?!\w)"
@@ -66,6 +73,7 @@ async def run(
     if ctx.demo or not script.strip():
         return []
 
+    french = series.language == "fr"
     names = ", ".join(character.name for character in characters.characters) or "none"
     skipped = ", ".join(sorted(skip)) or "none"
     user = f"""SERIES: {series.title}
@@ -79,14 +87,14 @@ TASK
 Return {{"suggestions": [...]}} with at most {MAX_SUGGESTIONS} entries, only for words in
 this script that a text-to-speech voice is likely to mispronounce.
 - term: the word or name exactly as written in the script.
-- say_as: a plain-English respelling with the stressed syllable in capitals. Letters,
-  spaces and hyphens only — no IPA.
+- say_as: {"a respelling in French spelling conventions, as a French voice would read it" if french else "a plain-English respelling with the stressed syllable in capitals"}.
+  Letters, spaces and hyphens only — no IPA.
 - reason: one short phrase on what a voice would get wrong.
 Return an empty list when every word is safe. Do not include speaker labels, SFX notes
-or ordinary English words."""
+or ordinary {"French" if french else "English"} words."""
     scan = await ctx.llm.generate_json(
         node="pronunciation_scout",
-        system=system_for(ROLE, DETAIL),
+        system=system_for(ROLE, DETAIL_FR if french else DETAIL),
         user=user,
         schema=PronunciationScan,
         temperature=0.2,

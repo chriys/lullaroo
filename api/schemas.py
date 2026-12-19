@@ -50,6 +50,7 @@ class ConceptIdeasRequest(BaseModel):
     tension: int = Field(default=4, ge=0, le=5)
     humor: int = Field(default=1, ge=0, le=5)
     notes: str = Field(default="", max_length=2000)
+    language: Literal["en", "fr"] = "en"
 
 
 class CreateSeriesRequest(BaseModel):
@@ -63,6 +64,7 @@ class UpdateSeriesRequest(BaseModel):
     audience: str | None = Field(default=None, max_length=120)
     platform: str | None = Field(default=None, max_length=120)
     release_cadence: str | None = Field(default=None, max_length=80)
+    language: Literal["en", "fr"] | None = None
 
 
 class PronunciationRequest(BaseModel):

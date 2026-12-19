@@ -11,7 +11,7 @@ from core.pronunciation import apply_pronunciations, term_key
 from memory.models import TTSSegment
 from memory.store import DEFAULT_SERIES_ID, MemoryStore, PronunciationLocked
 from tools.ffmpeg import write_silence
-from tools.tts import SAMPLE_RATE, TTSTool
+from tools.tts import TTSTool
 
 
 def test_whole_words_any_case_and_possessives() -> None:
@@ -75,9 +75,9 @@ async def test_renderer_speaks_respellings_but_keeps_the_transcript(tmp_path: Pa
     tool = TTSTool(Settings(elevenlabs_api_key="test", data_dir=tmp_path))
     spoken: list[str] = []
 
-    async def fake_speak(provider, text, voice, out_path, direction, style=None) -> None:
+    async def fake_speak(provider, text, voice, out_path, direction, style=None, **_context) -> None:
         spoken.append(text)
-        await write_silence(out_path, 0.3, sample_rate=SAMPLE_RATE)
+        await write_silence(out_path, 0.3, sample_rate=24000)
 
     tool._speak = fake_speak  # type: ignore[method-assign]
     segments = [
@@ -102,7 +102,7 @@ async def test_preview_tries_a_candidate_respelling(tmp_path: Path) -> None:
     tool = TTSTool(Settings(elevenlabs_api_key="test"))
     sent: list[str] = []
 
-    async def fake_speak(provider, text, voice, out_path, direction, style=None) -> None:
+    async def fake_speak(provider, text, voice, out_path, direction, style=None, **_context) -> None:
         sent.append(text)
         out_path.write_bytes(b"mp3")
 

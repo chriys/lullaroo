@@ -40,8 +40,8 @@ The studio starts at the **series shelf** (`/series`), not at a blank brief.
    fake dating, cozy supernatural, celebrity romance, reality death games and more.
    Each engine carries a promise, audience tension, season question, episode loop,
    tropes, chemistry, visual/voice signature and pitfalls.
-2. **Shape the season** — audience, platform, episode length, season length,
-   heat/tension/humour and director notes.
+2. **Shape the season** — language (English or French), audience, platform,
+   episode length, season length, heat/tension/humour and director notes.
 3. **Compare three concepts** — the Concept Strategist returns three distinct
    greenlight-ready ideas with adult leads, a season arc, world rules, a pilot-worthy
    promise and a score across hook, trope clarity, emotional pull, serial engine,
@@ -55,6 +55,21 @@ The studio starts at the **series shelf** (`/series`), not at a blank brief.
 Genre engines are curated hypotheses, never a promise of virality. The catalog is
 dated and meant to be refreshed by an editor; the room still has to earn the hook,
 the chemistry and the cliffhanger.
+
+**Language.** A series is written and voiced in English or French. Every agent
+writing for a French series gets a language directive with its prompt (story text in
+natural French; JSON keys, speaker labels and audio tags stay as the format needs),
+the Pronunciation Scout respells for a French voice, Google Chirp 3 HD switches to its
+`fr-FR` voices and ElevenLabs' multilingual voices read the French text. Change the
+language in the series bible; the next episodes follow it.
+
+**Listening.** Lines are rendered one by one and then assembled (`tools/assembly.py`):
+each clip is resampled to 44.1 kHz, trimmed of the provider's silence and faded at the
+edges; each voice gets one gain so characters sit at the same level; characters get a
+fixed, subtle place in the stereo field (narrator centred); gaps follow the script's
+pauses, with a longer floor when the speaker changes; the track is normalised and
+encoded once. The episode's Voice tab shows coloured speaker bands on the player, who
+is speaking now, and a transcript that follows the audio — click a line to jump there.
 
 Existing databases migrate in place: the original Salt House bible becomes series
 `#1` and prior episodes are assigned to it automatically.

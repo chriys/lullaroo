@@ -309,6 +309,7 @@ def demo_concepts(
 def concept_to_bible(concept: SeriesConcept) -> SeriesBible:
     return SeriesBible(
         title=concept.title,
+        language=concept.language,
         logline=concept.logline,
         premise=concept.premise,
         genre=concept.genre,

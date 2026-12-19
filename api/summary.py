@@ -190,6 +190,7 @@ def series_card(
         "status": record.get("status") or "active",
         "title": bible.get("title") or "Untitled series",
         "logline": bible.get("logline") or "",
+        "language": bible.get("language") or "en",
         "premise": bible.get("premise") or "",
         "genre": bible.get("genre") or "",
         "tone": bible.get("tone") or "",
@@ -243,6 +244,23 @@ def _clean_logs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return cleaned
+
+
+def _timeline(segments: list[Any]) -> list[dict[str, Any]]:
+    """Who speaks when, measured on the rendered track (for the transcript)."""
+    lines: list[dict[str, Any]] = []
+    for item in segments:
+        if not isinstance(item, dict) or item.get("start") is None:
+            continue
+        lines.append(
+            {
+                "speaker": str(item.get("speaker") or "NARRATOR"),
+                "text": str(item.get("text") or ""),
+                "start": float(item.get("start") or 0),
+                "end": float(item.get("end") or item.get("start") or 0),
+            }
+        )
+    return lines
 
 
 def _cast_summary(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -406,6 +424,7 @@ async def build_summary(
             "narration_style": narration_style(brief.get("narration_style")).id,
             "narration_style_label": narration_style(brief.get("narration_style")).label,
             "note": narration_note,
+            "timeline": _timeline(values.get("tts_segments") or []),
         }
 
     logs = values.get("logs") or []

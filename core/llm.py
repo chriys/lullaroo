@@ -22,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 from typing_extensions import TypedDict
 
 from core.config import Settings
+from core.language import with_language_directive
 from core.logging import get_logger
 from core.provider_errors import explain, llm_provider_name
 from core.utils import JsonParseError, extract_json, truncate
@@ -163,6 +164,7 @@ class LLMGateway:
         if json_mode:
             bind_kwargs["response_format"] = {"type": "json_object"}
         chat = client.bind(**bind_kwargs)
+        system = with_language_directive(system)
         started = time.perf_counter()
         logger.info("agent=%s model=%s start", node, self.settings.llm_name)
         try:

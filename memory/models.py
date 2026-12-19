@@ -175,6 +175,9 @@ class CharacterBible(BaseModel):
 
 class SeriesBible(BaseModel):
     title: str = "Untitled Series"
+    language: Literal["en", "fr"] = Field(
+        default="en", description="language the series is written and voiced in"
+    )
     logline: str = ""
     premise: str = ""
     genre: str = ""
@@ -235,6 +238,7 @@ class SeriesConcept(BaseModel):
     engine_id: str
     title: str
     logline: str
+    language: Literal["en", "fr"] = "en"
     promise: str = Field(description="the one-sentence promise a listener repeats")
     premise: str
     genre: str

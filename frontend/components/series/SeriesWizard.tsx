@@ -21,7 +21,7 @@ import { ScoreRing } from "@/components/ui/ScoreRing";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, pluralize } from "@/lib/format";
-import type { GenreEngine, SeriesConcept } from "@/lib/types";
+import { SERIES_LANGUAGES, type GenreEngine, type SeriesConcept, type SeriesLanguage } from "@/lib/types";
 
 const STEPS = ["Engine", "Shape", "Concepts", "Greenlight"];
 
@@ -46,6 +46,7 @@ export function SeriesWizard() {
   const [tension, setTension] = useState(4);
   const [humor, setHumor] = useState(1);
   const [notes, setNotes] = useState("");
+  const [language, setLanguage] = useState<SeriesLanguage>("en");
 
   const [concepts, setConcepts] = useState<SeriesConcept[]>([]);
   const [selected, setSelected] = useState(0);
@@ -112,6 +113,7 @@ export function SeriesWizard() {
         tension,
         humor,
         notes: notes.trim(),
+        language,
       });
       setConcepts(result.concepts);
       setSelected(0);
@@ -311,7 +313,18 @@ export function SeriesWizard() {
                     title="Shape the audience and the format"
                     hint="These are defaults for every episode. The bible can change later."
                   />
-                  <div className="mt-6 grid gap-5 sm:grid-cols-2">
+                  <div className="mt-6">
+                    <Choice
+                      label="Language — the story, dialogue and voices"
+                      options={SERIES_LANGUAGES.map((item) => ({ value: item.id, label: item.label }))}
+                      value={language}
+                      onChange={(value) => {
+                        setLanguage(value);
+                        setConcepts([]);
+                      }}
+                    />
+                  </div>
+                  <div className="mt-5 grid gap-5 sm:grid-cols-2">
                     <div>
                       <label className="label" htmlFor="series-audience">
                         Audience
@@ -691,16 +704,16 @@ function MiniPill({ icon, label }: { icon: ReactNode; label: string }) {
   );
 }
 
-function Choice({
+function Choice<T extends string | number>({
   label,
   options,
   value,
   onChange,
 }: {
   label: string;
-  options: Array<{ value: number; label: string }>;
-  value: number;
-  onChange: (value: number) => void;
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
 }) {
   return (
     <div>
@@ -778,6 +791,7 @@ function ConceptDetail({ concept }: { concept: SeriesConcept }) {
           </p>
           <p className="mt-2 font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint">
             {concept.audience} · {concept.platform}
+            {concept.language === "fr" ? " · Français" : ""}
           </p>
         </div>
       </div>

@@ -42,6 +42,7 @@ from api.schemas import (
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
 from core.keys import UserKeys
+from core.language import language_scope, public_languages
 from core.provider_errors import explain
 from core.utils import now_iso, slugify
 from core.voices import (
@@ -253,6 +254,7 @@ async def config(request: Request) -> dict[str, Any]:
         "app": settings.app_name,
         "version": settings.app_version,
         "features": settings.feature_flags(),
+        "languages": public_languages(),
         "engine": {
             "provider": settings.active_llm_provider,
             "model": settings.llm_name,
@@ -318,7 +320,7 @@ async def generate_series_ideas(
         if engine is None:
             raise HTTPException(status_code=400, detail=f"Unknown genre engine: {engine_id}")
         engines.append(engine)
-    async with _keyed_runtime(request, keys) as runtime:
+    async with _keyed_runtime(request, keys) as runtime, language_scope(body.language):
         concepts = await concept_strategist.run(
             AgentContext(settings=runtime.settings, llm=runtime.llm),
             engines=engines,
@@ -332,6 +334,8 @@ async def generate_series_ideas(
             notes=body.notes,
             count=3,
         )
+    for concept in concepts:
+        concept.language = body.language
     return {
         "concepts": [concept.model_dump() for concept in concepts],
         "meta": {
@@ -389,6 +393,7 @@ async def update_series(
         "audience": body.audience,
         "platform": body.platform,
         "release_cadence": body.release_cadence,
+        "language": body.language,
     }
     patch = {key: value.strip() for key, value in fields.items() if value is not None}
     if patch:
@@ -865,10 +870,11 @@ async def suggest_pronunciations(
             break
     if not scanned:
         raise HTTPException(status_code=404, detail="No episode script to scan yet")
-    async with _keyed_runtime(request, keys) as keyed:
+    series_bible = await store.get_series_bible(record["id"])
+    async with _keyed_runtime(request, keys) as keyed, language_scope(series_bible.language):
         suggestions = await pronunciation_scout.run(
             AgentContext(settings=keyed.settings, llm=keyed.llm),
-            series=await store.get_series_bible(record["id"]),
+            series=series_bible,
             characters=await store.get_character_bible(record["id"]),
             script=script,
             skip=await store.pronunciation_skip_keys(record["id"]),
@@ -926,6 +932,7 @@ async def _speak_preview(
             provider=provider,
             voice=voice,
             pronunciations=lexicon,
+            language=(await runtime.store.get_series_bible(series_id)).language,
         )
         audio = out_path.read_bytes()
     except TTSRequestError as exc:

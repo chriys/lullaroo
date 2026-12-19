@@ -46,6 +46,7 @@ export function SeriesCard({
         <div className="absolute inset-x-4 bottom-4">
           <p className="font-mono text-[0.48rem] uppercase tracking-[0.18em] text-amber/80">
             {series.genre || "Audio drama"}
+            {series.language === "fr" ? " · Français" : ""}
           </p>
           <h3 className="display mt-1.5 text-[1.9rem] leading-[0.98] text-cream">
             {series.title}

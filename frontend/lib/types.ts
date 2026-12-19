@@ -166,6 +166,15 @@ export interface TTSInfo {
   narration_style?: NarrationStyleId;
   narration_style_label?: string;
   note?: string;
+  timeline?: TimelineLine[];
+}
+
+/** One spoken line, placed on the rendered track (seconds). */
+export interface TimelineLine {
+  speaker: string;
+  text: string;
+  start: number;
+  end: number;
 }
 
 export type SFXKind = "one_shot" | "ambience";
@@ -387,6 +396,7 @@ export interface HealthReport {
 
 export interface SeriesBible {
   title: string;
+  language?: SeriesLanguage;
   logline: string;
   premise: string;
   genre: string;
@@ -418,6 +428,7 @@ export interface SeriesBible {
 export interface SeriesCard {
   id: string;
   slug: string;
+  language?: SeriesLanguage;
   status: "developing" | "active" | "archived";
   title: string;
   logline: string;
@@ -511,6 +522,7 @@ export interface ConceptScores {
 
 export interface SeriesConcept {
   engine_id: string;
+  language?: SeriesLanguage;
   title: string;
   logline: string;
   promise: string;
@@ -551,7 +563,15 @@ export interface ConceptIdeasInput {
   tension: number;
   humor: number;
   notes: string;
+  language?: SeriesLanguage;
 }
+
+export type SeriesLanguage = "en" | "fr";
+
+export const SERIES_LANGUAGES: { id: SeriesLanguage; label: string }[] = [
+  { id: "en", label: "English" },
+  { id: "fr", label: "Français" },
+];
 
 export interface Character {
   id: string;

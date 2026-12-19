@@ -16,10 +16,12 @@ its casting intent.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from core.config import Settings
+from core.language import language as language_for
 from memory.models import NARRATION_STYLE_IDS, TTS_PROVIDERS, VOICE_ARCHETYPES
 
 PROVIDER_IDS: tuple[str, ...] = TTS_PROVIDERS
@@ -719,3 +721,21 @@ def public_tts_config(settings: Settings) -> dict[str, Any]:
         "default_narration_style": DEFAULT_NARRATION_STYLE,
         "narration_styles": [style.public() for style in NARRATION_STYLES.values()],
     }
+
+
+_CHIRP_VOICE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}-(Chirp3-HD-[A-Za-z]+)$")
+
+
+def localize_voice(provider: str, voice: str, language: str | None) -> str:
+    """The same voice, speaking the series' language.
+
+    Google's Chirp 3 HD voices exist per locale (``fr-FR-Chirp3-HD-Charon``),
+    so the catalogue's English ids are moved to the language's locale.
+    ElevenLabs voices are multilingual: the same id speaks French text.
+    """
+    if provider != "google_chirp3" or not voice:
+        return voice
+    match = _CHIRP_VOICE.match(voice)
+    if not match:
+        return voice
+    return f"{language_for(language).google_locale}-{match.group(1)}"

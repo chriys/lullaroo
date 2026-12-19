@@ -95,6 +95,7 @@ def _brief(state: EpisodeState) -> EpisodeBrief:
 
 
 SERIES_METADATA_FIELDS = (
+    "language",
     "engine_id",
     "audience",
     "platform",
@@ -691,6 +692,7 @@ async def production(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         single_narrator=bool(_brief(state).single_narrator),
         narration_style_id=_brief(state).narration_style,
         pronunciations=await rt.store.pronunciation_map(_series_id(state)),
+        language=_series(state).language,
     )
     audio_relative = rt.artifacts.relative(_episode_id(state), result.audio_path)
     narration_source = result.narration_path or result.audio_path

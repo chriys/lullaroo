@@ -7,6 +7,7 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
+from core.language import language_scope
 from graph import nodes
 from graph.routing import (
     after_final_gate,
@@ -31,7 +32,15 @@ def build_graph(runtime: Runtime, checkpointer: Any = None):
     builder = StateGraph(EpisodeState)
 
     def node(fn):
-        return partial(fn, rt=runtime)
+        bound = partial(fn, rt=runtime)
+
+        async def run(state: EpisodeState) -> Any:
+            # Every agent in this node writes in the series' language.
+            with language_scope((state.get("series_bible") or {}).get("language")):
+                return await bound(state)
+
+        run.__name__ = fn.__name__
+        return run
 
     builder.add_node("prepare", node(nodes.prepare))
     builder.add_node("architect", node(nodes.architect))
