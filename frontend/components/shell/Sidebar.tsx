@@ -17,6 +17,7 @@ import { useState } from "react";
 import { Wordmark } from "@/components/brand/Mark";
 import { cn } from "@/lib/format";
 import { api } from "@/lib/api";
+import { replaceCachedKeys } from "@/lib/keys";
 import type { EngineConfig, User } from "@/lib/types";
 
 import { EngineStatus } from "./EngineStatus";
@@ -148,6 +149,8 @@ function UserCard({ user }: { user: User }) {
     try {
       await api.logout();
     } finally {
+      // The keys stay on the account; this browser's copy goes with the session.
+      replaceCachedKeys(null);
       window.location.assign("/login");
     }
   }

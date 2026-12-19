@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, KeyRound, Link2, ShieldCheck, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react";
+import { ArrowRightLeft, Copy, KeyRound, Link2, ShieldCheck, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -9,7 +9,7 @@ import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
 import { cn, relativeTime } from "@/lib/format";
-import type { AdminUser, Invite, UserRole } from "@/lib/types";
+import type { AdminSeries, AdminUser, Invite, UserRole } from "@/lib/types";
 
 /** A link shown once after it is created (the server keeps only its hash). */
 interface FreshLink {
@@ -21,6 +21,8 @@ export function TeamPanel({ currentUserId }: { currentUserId: string }) {
   const { toast } = useToast();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
+  const [series, setSeries] = useState<AdminSeries[]>([]);
+  const [targets, setTargets] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<UserRole>("member");
@@ -30,9 +32,14 @@ export function TeamPanel({ currentUserId }: { currentUserId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [userList, inviteList] = await Promise.all([api.listUsers(), api.listInvites()]);
+      const [userList, inviteList, seriesList] = await Promise.all([
+        api.listUsers(),
+        api.listInvites(),
+        api.listAllSeries(),
+      ]);
       setUsers(userList.users);
       setInvites(inviteList.invites);
+      setSeries(seriesList.series);
       setLoadError(null);
     } catch (error) {
       setLoadError(errorMessage(error));
@@ -72,6 +79,29 @@ export function TeamPanel({ currentUserId }: { currentUserId: string }) {
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function transfer(item: AdminSeries) {
+    const target = users.find((user) => user.id === targets[item.id]);
+    if (!target) return;
+    const name = target.name || target.email;
+    if (!window.confirm(`Give "${item.title}" and all its episodes to ${name}?`)) return;
+    await act(
+      item.id,
+      async () => {
+        await api.transferSeries(item.id, target.id);
+        setTargets((current) => ({ ...current, [item.id]: "" }));
+        toast({ title: `"${item.title}" now belongs to ${name}.`, tone: "success" });
+      },
+      "Could not transfer the series.",
+    );
+  }
+
+  function ownerName(ownerId: string | null): string {
+    if (!ownerId) return "No owner (admins only)";
+    const owner = users.find((user) => user.id === ownerId);
+    if (!owner) return "Unknown account";
+    return `${owner.name || owner.email}${owner.id === currentUserId ? " (you)" : ""}`;
   }
 
   async function copy(text: string) {
@@ -275,6 +305,66 @@ export function TeamPanel({ currentUserId }: { currentUserId: string }) {
             );
           })}
         </ul>
+      </section>
+
+      <section className="panel p-5 sm:p-6">
+        <h2 className="display text-[1.45rem] text-cream">Series ownership</h2>
+        <p className="pretty mt-1.5 max-w-2xl text-[0.78rem] leading-relaxed text-muted">
+          Hand a series to a member: they see it and its episodes from then on, and it leaves
+          the previous owner&apos;s list. Admins keep seeing everything.
+        </p>
+        {series.length ? (
+          <ul className="mt-3 divide-y divide-white/[0.06]">
+            {series.map((item) => {
+              const candidates = users.filter(
+                (user) => !user.disabled && user.id !== item.owner_id,
+              );
+              const target = targets[item.id] ?? "";
+              return (
+                <li key={item.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[0.82rem] text-cream">{item.title}</p>
+                    <p className="truncate font-mono text-[0.58rem] text-faint">
+                      {ownerName(item.owner_id)}
+                      {item.status ? ` · ${item.status}` : ""}
+                    </p>
+                  </div>
+                  <label className="sr-only" htmlFor={`transfer-${item.id}`}>
+                    New owner for {item.title}
+                  </label>
+                  <select
+                    id={`transfer-${item.id}`}
+                    className="field w-auto min-w-[190px] py-1.5 text-[0.74rem]"
+                    value={target}
+                    disabled={!candidates.length || busyId === item.id}
+                    onChange={(event) =>
+                      setTargets((current) => ({ ...current, [item.id]: event.target.value }))
+                    }
+                  >
+                    <option value="">{candidates.length ? "Transfer to…" : "No one else yet"}</option>
+                    {candidates.map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.name ? `${user.name} · ${user.email}` : user.email}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!target}
+                    loading={busyId === item.id}
+                    onClick={() => void transfer(item)}
+                    icon={<ArrowRightLeft className="size-3.5" />}
+                  >
+                    Transfer
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="mt-3 text-[0.76rem] text-faint">No series yet.</p>
+        )}
       </section>
     </div>
   );

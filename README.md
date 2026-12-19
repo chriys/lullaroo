@@ -332,7 +332,8 @@ the logs say so; you can also create an admin by hand:
 
 Then sign in at `/login` and open **Team** to invite people (single-use links,
 valid 7 days — send them yourself), make someone admin, disable an account, or
-create a password-reset link. Members see only their own series and episodes;
+create a password-reset link. **Series ownership** on the same page hands a
+series (with its episodes) to another account. Members see only their own series and episodes;
 admins see everything. Locked out? `python -m api.admin_cli reset-link --email …`
 prints a reset link.
 
@@ -356,11 +357,18 @@ keys pay:
 | `user` | their keys only | refused (401) |
 | `server` | the server's keys (theirs are ignored) | the server's keys |
 
-- Keys live in that browser's `localStorage` and are sent as `X-LLM-*`,
-  `X-ElevenLabs-API-Key`, `X-Google-TTS-API-Key` and `X-Fal-Key` headers.
-- The server never saves them: each run gets its own runtime built from the
-  keys, held in memory until it pauses or ends; error messages are scrubbed.
-- Approving a gate or continuing an interrupted run sends the keys again.
+- Keys are saved to the director's account, encrypted (Fernet) with
+  `KEYS_SECRET` — or, when that is empty, a secret the studio creates once
+  at `DATA_DIR/.keys_secret`. They survive a refresh, signing out and in,
+  and work from any browser. Back up the data folder with its secret: a
+  database restored without it cannot decrypt saved keys (directors would
+  simply enter them again).
+- Each run gets its own runtime built from the keys, held in memory until
+  it pauses or ends; keys never reach logs, checkpoints or episode files,
+  and error messages are scrubbed.
+- With accounts off, keys can also come as `X-LLM-*`, `X-ElevenLabs-API-Key`,
+  `X-Google-TTS-API-Key` and `X-Fal-Key` headers (keys saved to the
+  account win).
 - The older `REQUIRE_USER_KEYS=true|false` still works (`user` / `server`).
 
 With sound design:

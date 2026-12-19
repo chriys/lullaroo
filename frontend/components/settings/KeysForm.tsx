@@ -5,15 +5,14 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { useUserKeys } from "@/hooks/useUserKeys";
+import { removeAccountKeys, saveAccountKeys } from "@/lib/account-keys";
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/format";
 import {
   EMPTY_KEYS,
   LLM_PRESETS,
-  clearKeys,
   hasLlmKey,
   hasVoiceKey,
-  saveKeys,
   type UserKeys,
 } from "@/lib/keys";
 
@@ -49,6 +48,7 @@ export function KeysForm() {
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [results, setResults] = useState<Record<string, CheckResult>>({});
   const [checkError, setCheckError] = useState<string | null>(null);
 
@@ -93,16 +93,41 @@ export function KeysForm() {
     setNotice(null);
   }
 
-  function save() {
-    saveKeys(form);
-    setNotice(complete ? "Saved in this browser." : "Saved — still missing a required key.");
+  async function save() {
+    setSaving(true);
+    try {
+      await saveAccountKeys(form);
+      setNotice(
+        complete ? "Saved to your account." : "Saved to your account — still missing a required key.",
+      );
+    } catch (error) {
+      setNotice(
+        error instanceof ApiError ? `Not saved: ${error.detail}` : "Not saved — try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function remove() {
-    clearKeys();
-    setForm({ ...EMPTY_KEYS, llmBaseUrl: LLM_PRESETS[0].baseUrl, llmModel: LLM_PRESETS[0].model, llmReasoningEffort: LLM_PRESETS[0].reasoningEffort ?? "" });
-    setResults({});
-    setNotice("Keys removed from this browser.");
+  async function remove() {
+    setSaving(true);
+    try {
+      await removeAccountKeys();
+      setForm({
+        ...EMPTY_KEYS,
+        llmBaseUrl: LLM_PRESETS[0].baseUrl,
+        llmModel: LLM_PRESETS[0].model,
+        llmReasoningEffort: LLM_PRESETS[0].reasoningEffort ?? "",
+      });
+      setResults({});
+      setNotice("Keys removed from your account.");
+    } catch (error) {
+      setNotice(
+        error instanceof ApiError ? `Not removed: ${error.detail}` : "Not removed — try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function test() {
@@ -137,9 +162,9 @@ export function KeysForm() {
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-sage/20 bg-sage/[0.04] px-3.5 py-3 text-[0.72rem] leading-relaxed text-muted">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-sage" />
           <p>
-            Keys are kept in this browser only. They are sent to the studio with each request
-            that calls a provider and are never saved on the server. On a shared computer,
-            remove them when you are done.
+            Keys are saved to your account, encrypted, so they are still here after a refresh,
+            when you sign in again or on another device. Only you can see them; the studio uses
+            them for your episodes and never writes them to logs or episode files.
           </p>
         </div>
       </header>
@@ -258,14 +283,14 @@ export function KeysForm() {
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={save} disabled={!loaded || !dirty} icon={<KeyRound className="size-4" />}>
+        <Button variant="primary" onClick={() => void save()} loading={saving} disabled={!loaded || !dirty} icon={<KeyRound className="size-4" />}>
           Save keys
         </Button>
         <Button onClick={() => void test()} loading={checking} disabled={!loaded}>
           Test keys
         </Button>
-        <Button variant="ghost" onClick={remove} icon={<Trash2 className="size-4" />}>
-          Remove from this browser
+        <Button variant="ghost" onClick={() => void remove()} disabled={saving} icon={<Trash2 className="size-4" />}>
+          Remove my keys
         </Button>
         {notice ? <p className="text-[0.74rem] text-sage">{notice}</p> : null}
       </div>

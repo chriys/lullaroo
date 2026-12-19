@@ -19,6 +19,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/api";
+import { syncAccountKeys } from "@/lib/account-keys";
 import { keySources, loadKeys, withUserKeys } from "@/lib/keys";
 import { cn, pluralize } from "@/lib/format";
 import type {
@@ -121,6 +122,7 @@ export function BriefComposer({
     setLoadingConfig(true);
     setLoadError(null);
     try {
+      await syncAccountKeys();
       const next = withUserKeys(await api.config());
       setConfig(next);
       const preferred =

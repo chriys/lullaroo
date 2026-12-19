@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     admin_email: str = ""
     admin_password: SecretStr = SecretStr("")
     admin_name: str = "Admin"
+    # Encrypts the provider keys saved to each account.  Leave empty to let
+    # the studio generate one in the data folder (keep that folder backed up).
+    keys_secret: SecretStr = SecretStr("")
     session_days: float = 30
     invite_days: float = 7
     # Failed sign-ins allowed per client address in the window below.

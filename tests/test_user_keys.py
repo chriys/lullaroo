@@ -76,14 +76,14 @@ def test_user_keys_replace_every_server_key(tmp_path: Path) -> None:
     assert not settings.images_available
 
 
-def test_demo_mode_needs_no_keys(tmp_path: Path) -> None:
+async def test_demo_mode_needs_no_keys(tmp_path: Path) -> None:
     settings = server_settings(tmp_path, demo_mode="on")
     assert not settings.keys_from_user
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(runtime=SimpleNamespace(settings=settings))),
         headers={},
     )
-    assert _user_keys(request) is None  # type: ignore[arg-type]
+    assert await _user_keys(request) is None  # type: ignore[arg-type]
 
 
 def test_redact_hides_keys_in_text() -> None:
@@ -203,24 +203,24 @@ def test_fallback_is_the_default_mode(tmp_path: Path) -> None:
     assert Settings(_env_file=None, require_user_keys=True).resolved_key_mode == "user"
 
 
-def test_fallback_without_keys_uses_the_shared_server_keys(tmp_path: Path) -> None:
+async def test_fallback_without_keys_uses_the_shared_server_keys(tmp_path: Path) -> None:
     settings = server_settings(tmp_path, require_user_keys=None, key_mode="fallback")
-    assert _user_keys(_request(settings)) is None  # nothing to merge: server keys as they are
+    assert await _user_keys(_request(settings)) is None  # nothing to merge: server keys as they are
 
 
-def test_fallback_refuses_only_when_the_server_has_no_key_either(tmp_path: Path) -> None:
+async def test_fallback_refuses_only_when_the_server_has_no_key_either(tmp_path: Path) -> None:
     from fastapi import HTTPException
 
     bare = Settings(_env_file=None, data_dir=tmp_path, key_mode="fallback", demo_mode="auto")
     with pytest.raises(HTTPException) as caught:
-        _user_keys(_request(bare))
+        await _user_keys(_request(bare))
     assert caught.value.status_code == 401
     assert "no shared one" in caught.value.detail
     with pytest.raises(HTTPException):
-        _user_keys(_request(bare), tts=False)
+        await _user_keys(_request(bare), tts=False)
 
 
-def test_fallback_mixes_user_and_server_keys_part_by_part(tmp_path: Path) -> None:
+async def test_fallback_mixes_user_and_server_keys_part_by_part(tmp_path: Path) -> None:
     settings = server_settings(tmp_path, require_user_keys=None, key_mode="fallback")
     only_llm = UserKeys(llm_base_url="https://llm.example/v1", llm_api_key=LLM_SECRET, llm_model="m")
     mixed = only_llm.apply(settings)
@@ -232,5 +232,31 @@ def test_fallback_mixes_user_and_server_keys_part_by_part(tmp_path: Path) -> Non
     assert only_voice.elevenlabs_api_key == VOICE_SECRET
     assert only_voice.google_tts_api_key is None  # the user's narration, not a mix of engines
 
-    keys = _user_keys(_request(settings, {"X-ElevenLabs-API-Key": VOICE_SECRET}))
+    keys = await _user_keys(_request(settings, {"X-ElevenLabs-API-Key": VOICE_SECRET}))
     assert keys is not None and keys.elevenlabs_api_key == VOICE_SECRET
+
+
+async def test_saved_account_keys_are_used_without_headers(tmp_path: Path) -> None:
+    from memory.store import MemoryStore
+
+    settings = server_settings(tmp_path, require_user_keys=None, key_mode="user")
+    store = MemoryStore(settings)
+    await store.init()
+    try:
+        await store.save_user_keys(
+            "u1",
+            {
+                "llm_base_url": "https://api.example.com/v1",
+                "llm_api_key": "saved-llm-secret",
+                "llm_model": "m",
+                "elevenlabs_api_key": "saved-voice-secret",
+            },
+        )
+        request = _request(settings, {"X-LLM-API-Key": "stale-header-key"})
+        request.app.state.runtime.store = store
+        request.state = SimpleNamespace(user={"id": "u1"})
+        keys = await _user_keys(request)
+        assert keys is not None and keys.llm_api_key == "saved-llm-secret"
+        assert keys.elevenlabs_api_key == "saved-voice-secret"
+    finally:
+        await store.close()

@@ -98,7 +98,20 @@ def _runtime(request: Request) -> Any:
     return request.app.state.runtime
 
 
-def _user_keys(request: Request, *, llm: bool = True, tts: bool = True) -> UserKeys | None:
+async def _request_keys(request: Request) -> UserKeys:
+    """Keys saved to the signed-in account; headers only when none are saved."""
+    user = getattr(getattr(request, "state", None), "user", None)
+    store = getattr(_runtime(request), "store", None)
+    if user and store is not None:
+        saved = await store.get_user_keys(user["id"])
+        if saved:
+            return UserKeys.from_saved(saved)
+    return UserKeys.from_headers(request.headers)
+
+
+async def _user_keys(
+    request: Request, *, llm: bool = True, tts: bool = True
+) -> UserKeys | None:
     """The director's own keys, or None when the server's keys apply as they are.
 
     ``user`` mode refuses a request without the keys this action needs;
@@ -109,7 +122,7 @@ def _user_keys(request: Request, *, llm: bool = True, tts: bool = True) -> UserK
     mode = settings.resolved_key_mode
     if mode == "server":
         return None
-    keys = UserKeys.from_headers(request.headers)
+    keys = await _request_keys(request)
     if mode == "user":
         gaps = keys.missing(llm=llm, tts=tts)
     else:
@@ -298,7 +311,7 @@ async def list_series(
 async def generate_series_ideas(
     request: Request, body: ConceptIdeasRequest
 ) -> dict[str, Any]:
-    keys = _user_keys(request, tts=False)
+    keys = await _user_keys(request, tts=False)
     engines: list[dict[str, Any]] = []
     for engine_id in body.engine_ids:
         engine = get_genre(engine_id)
@@ -468,7 +481,7 @@ def _narrator_cast(provider: str, narrator_voice: str | None) -> dict[str, str]:
 
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
-    keys = _user_keys(request)
+    keys = await _user_keys(request)
     settings = keys.apply(_runtime(request).settings) if keys else _runtime(request).settings
     series_id = body.series_id or DEFAULT_SERIES_ID
     series_record = await _require_series(request, series_id)
@@ -623,7 +636,7 @@ async def resume_episode(
     manager = _manager(request)
     graph = _graph(request)
     await _require_episode(request, episode_id)
-    keys = _user_keys(request)
+    keys = await _user_keys(request)
     if body.action == "edit" and not (body.content or "").strip():
         raise HTTPException(status_code=400, detail="Edited content cannot be empty")
 
@@ -651,7 +664,7 @@ async def resume_episode(
 @router.post("/episodes/{episode_id}/continue", status_code=202)
 async def continue_episode(request: Request, episode_id: str) -> dict[str, Any]:
     await _require_episode(request, episode_id)
-    keys = _user_keys(request)
+    keys = await _user_keys(request)
     try:
         await _manager(request).continue_run(episode_id, keys)
     except RunConflict as exc:
@@ -827,7 +840,7 @@ async def suggest_pronunciations(
 ) -> dict[str, Any]:
     """Scan an episode's script for risky words and add them as suggestions."""
     record = await _require_series(request, series_id)
-    keys = _user_keys(request, tts=False)
+    keys = await _user_keys(request, tts=False)
     runtime = _runtime(request)
     store = runtime.store
     if body.episode_id:
@@ -888,7 +901,7 @@ async def preview_pronunciation(
 ) -> Response:
     """Speak a short sample with a candidate respelling (uses a few voice credits)."""
     record = await _require_series(request, series_id)
-    keys = _user_keys(request, llm=False)
+    keys = await _user_keys(request, llm=False)
     async with _keyed_runtime(request, keys) as runtime:
         return await _speak_preview(runtime, record["id"], body, keys)
 
@@ -1032,7 +1045,7 @@ async def rerun_episode(
 ) -> dict[str, Any]:
     """Produce the episode again from a chosen cast state, as a new episode."""
     original = await _require_episode(request, episode_id)
-    keys = _user_keys(request)
+    keys = await _user_keys(request)
     series_id = original.get("series_id") or DEFAULT_SERIES_ID
     await _require_series(request, series_id)
     store = _runtime(request).store

@@ -185,3 +185,67 @@ async def test_disabling_signs_out_and_the_last_admin_stays(studio: Any) -> None
     await signed_in(app, "admin@example.com", "a brand new password")
     await admin.aclose()
     await as_mia.aclose()
+
+
+async def test_admin_transfers_a_series_to_a_member(studio: Any) -> None:
+    app, store = studio
+    admin_user = await store.create_user(email="admin@example.com", password=PASSWORD, role="admin")
+    await store.claim_unowned_series(admin_user["id"])
+    mia = await store.create_user(email="mia@example.com", password=PASSWORD)
+    admin = await signed_in(app, "admin@example.com")
+    as_mia = await signed_in(app, "mia@example.com")
+    assert (await as_mia.get(f"/api/series/{DEFAULT_SERIES_ID}")).status_code == 404
+
+    listed = (await admin.get("/api/admin/series")).json()["series"]
+    assert {"id": DEFAULT_SERIES_ID, "owner_id": admin_user["id"]}.items() <= next(
+        item for item in listed if item["id"] == DEFAULT_SERIES_ID
+    ).items()
+    moved = await admin.post(
+        f"/api/admin/series/{DEFAULT_SERIES_ID}/owner", json={"user_id": mia["id"]}
+    )
+    assert moved.status_code == 200
+    assert (await as_mia.get(f"/api/series/{DEFAULT_SERIES_ID}")).status_code == 200
+    assert (await admin.get(f"/api/series/{DEFAULT_SERIES_ID}")).status_code == 200  # admin sees all
+
+    assert (
+        await as_mia.post(f"/api/admin/series/{DEFAULT_SERIES_ID}/owner", json={"user_id": mia["id"]})
+    ).status_code == 403
+    assert (
+        await admin.post("/api/admin/series/nope/owner", json={"user_id": mia["id"]})
+    ).status_code == 404
+    await admin.aclose()
+    await as_mia.aclose()
+
+
+async def test_keys_saved_to_the_account_survive_signing_out(studio: Any) -> None:
+    app, store = studio
+    await store.create_user(email="mia@example.com", password=PASSWORD)
+    await store.create_user(email="leo@example.com", password=PASSWORD)
+    secret = "sk-mia-very-secret-key"
+    keys = {
+        "llm_preset": "deepseek",
+        "llm_base_url": "https://api.deepseek.com",
+        "llm_api_key": secret,
+        "llm_model": "deepseek-chat",
+        "elevenlabs_api_key": "el-mia-voice-key",
+    }
+    as_mia = await signed_in(app, "mia@example.com")
+    assert (await as_mia.get("/api/auth/keys")).json() == {"keys": {}, "saved": False}
+    assert (await as_mia.put("/api/auth/keys", json=keys)).status_code == 200
+    await as_mia.post("/api/auth/logout")
+    await as_mia.aclose()
+
+    # Encrypted at rest: the database never holds the key in clear.
+    raw = (store.settings.resolved_data_dir / "lullaroo.db").read_bytes()
+    assert secret.encode() not in raw
+
+    again = await signed_in(app, "mia@example.com")
+    restored = (await again.get("/api/auth/keys")).json()
+    assert restored["saved"] and restored["keys"]["llm_api_key"] == secret
+    as_leo = await signed_in(app, "leo@example.com")
+    assert (await as_leo.get("/api/auth/keys")).json()["saved"] is False
+
+    assert (await again.delete("/api/auth/keys")).status_code == 200
+    assert (await again.get("/api/auth/keys")).json()["saved"] is False
+    await again.aclose()
+    await as_leo.aclose()

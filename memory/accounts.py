@@ -15,6 +15,7 @@ from typing import Any, Literal
 import aiosqlite
 
 from core.logging import get_logger
+from core.secretbox import SecretBox
 from core.security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
 from core.utils import now_iso
 
@@ -51,6 +52,11 @@ CREATE TABLE IF NOT EXISTS invites (
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS user_keys (
+    user_id TEXT PRIMARY KEY,
+    sealed TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -94,6 +100,8 @@ class AccountsMixin:
 
     conn: aiosqlite.Connection
     _lock: asyncio.Lock
+    settings: Any
+    _secretbox: SecretBox | None = None
 
     async def _init_accounts(self) -> None:
         await self.conn.executescript(ACCOUNTS_SCHEMA)
@@ -387,3 +395,46 @@ class AccountsMixin:
             )
             await self.conn.commit()
         return cursor.rowcount or 0
+
+    async def set_series_owner(self, series_id: str, user_id: str) -> bool:
+        """Hand a series (and so its episodes) to another account."""
+        async with self._lock:
+            cursor = await self.conn.execute(
+                "UPDATE series SET owner_id = ? WHERE id = ?", (user_id, series_id)
+            )
+            await self.conn.commit()
+        return bool(cursor.rowcount)
+
+    # ---------------------------------------------------------- saved keys
+    def _box(self) -> SecretBox:
+        if self._secretbox is None:
+            self._secretbox = SecretBox.from_settings(self.settings)
+        return self._secretbox
+
+    async def get_user_keys(self, user_id: str) -> dict[str, Any] | None:
+        """The provider keys saved to an account (decrypted), or None."""
+        row = await (
+            await self.conn.execute("SELECT sealed FROM user_keys WHERE user_id = ?", (user_id,))
+        ).fetchone()
+        if not row:
+            return None
+        data = self._box().open(row["sealed"])
+        if data is None:
+            logger.warning("Saved keys for one account could not be decrypted (secret changed?).")
+        return data
+
+    async def save_user_keys(self, user_id: str, data: dict[str, Any]) -> None:
+        sealed = self._box().seal(data)
+        async with self._lock:
+            await self.conn.execute(
+                "INSERT INTO user_keys (user_id, sealed, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET sealed = excluded.sealed, "
+                "updated_at = excluded.updated_at",
+                (user_id, sealed, now_iso()),
+            )
+            await self.conn.commit()
+
+    async def delete_user_keys(self, user_id: str) -> None:
+        async with self._lock:
+            await self.conn.execute("DELETE FROM user_keys WHERE user_id = ?", (user_id,))
+            await self.conn.commit()

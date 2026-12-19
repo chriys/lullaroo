@@ -664,6 +664,26 @@ export interface AdminUser extends User {
   series_count: number;
 }
 
+export interface AdminSeries {
+  id: string;
+  slug: string | null;
+  title: string;
+  status: string | null;
+  owner_id: string | null;
+}
+
+/** Provider keys as saved to the account (snake_case, as the API stores them). */
+export interface SavedKeys {
+  llm_preset?: string;
+  llm_base_url?: string;
+  llm_api_key?: string;
+  llm_model?: string;
+  llm_reasoning_effort?: string;
+  elevenlabs_api_key?: string;
+  google_tts_api_key?: string;
+  fal_key?: string;
+}
+
 export interface Invite {
   id: string;
   kind: "invite" | "reset";

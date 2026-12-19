@@ -1,8 +1,9 @@
-"""Provider keys supplied by the user's browser ("bring your own key").
+"""Provider keys supplied by the user ("bring your own key").
 
-Keys arrive as request headers, live in memory for the duration of one request
-or one graph run, and are never written to the database, the checkpoint, the
-episode files or the logs.
+Keys are saved to the user's account, encrypted (see ``core.secretbox``), or
+arrive as request headers when accounts are off.  During a run they live in
+memory only and are never written to the checkpoint, the episode files or
+the logs.
 """
 
 from __future__ import annotations
@@ -50,6 +51,15 @@ class UserKeys(BaseModel):
         effort = values.get("llm_reasoning_effort", "").lower()
         values["llm_reasoning_effort"] = effort if effort in REASONING_EFFORTS else ""
         return cls(**values)
+
+    @classmethod
+    def from_saved(cls, data: Mapping[str, object] | None) -> UserKeys:
+        """Keys saved to an account (field names, as ``model_dump`` gives them)."""
+        data = data or {}
+        headers = {
+            header: str(data.get(field) or "") for header, field in HEADERS.items()
+        }
+        return cls.from_headers(headers)
 
     # ----------------------------------------------------------- what is set
     @property

@@ -3,8 +3,9 @@ import type { FeatureFlags, StudioConfig, TTSProviderId } from "./types";
 /**
  * The director's own provider keys ("bring your own key").
  *
- * They live in this browser's localStorage only, travel to the studio API as
- * request headers, and are never stored by the server.
+ * They are saved to the signed-in account (see ``account-keys.ts``); this
+ * browser keeps a copy in localStorage so the interface knows what is set.
+ * When accounts are off they also travel to the studio API as headers.
  */
 export interface UserKeys {
   llmPreset: string;
@@ -93,6 +94,18 @@ let keyOwner = "";
  */
 export function setKeyOwner(userId: string): void {
   keyOwner = userId;
+}
+
+/** Set once this browser's copy has been matched with the account. */
+export function syncedFlag(): string {
+  return `${storageKey()}:synced`;
+}
+
+/** This browser's copy of the account's keys; null removes it. */
+export function replaceCachedKeys(keys: UserKeys | null): void {
+  if (keys) window.localStorage.setItem(storageKey(), JSON.stringify(keys));
+  else window.localStorage.removeItem(storageKey());
+  window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
 }
 
 function storageKey(): string {

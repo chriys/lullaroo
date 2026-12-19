@@ -17,8 +17,10 @@ import type {
   SeriesConcept,
   SeriesDetail,
   StudioConfig,
+  AdminSeries,
   AdminUser,
   Invite,
+  SavedKeys,
   User,
   UserRole,
 } from "./types";
@@ -165,7 +167,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  savedKeys: () => request<{ keys: SavedKeys; saved: boolean }>("/auth/keys"),
+  saveAccountKeys: (keys: SavedKeys) =>
+    request<{ ok: boolean }>("/auth/keys", { method: "PUT", body: JSON.stringify(keys) }),
+  deleteAccountKeys: () => request<{ ok: boolean }>("/auth/keys", { method: "DELETE" }),
   listUsers: () => request<{ users: AdminUser[] }>("/admin/users"),
+  listAllSeries: () => request<{ series: AdminSeries[] }>("/admin/series"),
+  transferSeries: (seriesId: string, userId: string) =>
+    request<{ ok: boolean; owner: User }>(`/admin/series/${encodeURIComponent(seriesId)}/owner`, {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    }),
   updateUser: (id: string, body: { role?: UserRole; disabled?: boolean; name?: string }) =>
     request<{ user: User }>(`/admin/users/${encodeURIComponent(id)}`, {
       method: "PATCH",

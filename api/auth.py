@@ -64,6 +64,21 @@ class CreateInvite(BaseModel):
     role: Literal["admin", "member"] = "member"
 
 
+class SavedKeys(BaseModel):
+    llm_preset: str = Field(default="", max_length=40)
+    llm_base_url: str = Field(default="", max_length=512)
+    llm_api_key: str = Field(default="", max_length=512)
+    llm_model: str = Field(default="", max_length=512)
+    llm_reasoning_effort: str = Field(default="", max_length=20)
+    elevenlabs_api_key: str = Field(default="", max_length=512)
+    google_tts_api_key: str = Field(default="", max_length=512)
+    fal_key: str = Field(default="", max_length=512)
+
+
+class TransferSeries(BaseModel):
+    user_id: str = Field(min_length=1, max_length=64)
+
+
 class UpdateUser(BaseModel):
     role: Literal["admin", "member"] | None = None
     disabled: bool | None = None
@@ -277,6 +292,37 @@ async def change_password(request: Request, body: PasswordChange) -> dict[str, b
     return {"ok": True}
 
 
+# -------------------------------------------------------------- saved keys
+@public_router.get("/keys")
+async def get_saved_keys(request: Request) -> dict[str, Any]:
+    """The signed-in user's own provider keys, so every browser they use has them."""
+    user = await require_user(request)
+    assert user is not None
+    saved = await _store(request).get_user_keys(user["id"])
+    return {"keys": saved or {}, "saved": saved is not None}
+
+
+@public_router.put("/keys")
+async def put_saved_keys(request: Request, body: SavedKeys) -> dict[str, Any]:
+    user = await require_user(request)
+    assert user is not None
+    data = {name: value.strip() for name, value in body.model_dump().items()}
+    store = _store(request)
+    if any(value for name, value in data.items() if name != "llm_preset"):
+        await store.save_user_keys(user["id"], data)
+    else:
+        await store.delete_user_keys(user["id"])
+    return {"ok": True}
+
+
+@public_router.delete("/keys")
+async def delete_saved_keys(request: Request) -> dict[str, bool]:
+    user = await require_user(request)
+    assert user is not None
+    await _store(request).delete_user_keys(user["id"])
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------- admin
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
@@ -348,3 +394,37 @@ async def revoke_invite(request: Request, invite_id: str) -> dict[str, bool]:
     if not await _store(request).revoke_invite(invite_id):
         raise HTTPException(status_code=404, detail="Invite not found or already used")
     return {"ok": True}
+
+
+@admin_router.get("/series")
+async def list_all_series(request: Request) -> dict[str, Any]:
+    """Every series with its owner, for handing work to another member."""
+    series = []
+    for record in await _store(request).list_series():
+        bible = record.get("bible") or {}
+        series.append(
+            {
+                "id": record["id"],
+                "slug": record.get("slug"),
+                "title": bible.get("title") or record["id"],
+                "status": record.get("status"),
+                "owner_id": record.get("owner_id"),
+            }
+        )
+    return {"series": series}
+
+
+@admin_router.post("/series/{series_id}/owner")
+async def transfer_series(
+    request: Request, series_id: str, body: TransferSeries
+) -> dict[str, Any]:
+    store = _store(request)
+    target = await store.get_user(body.user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target["disabled"]:
+        raise HTTPException(status_code=400, detail="That account is disabled.")
+    if await store.get_series(series_id) is None:
+        raise HTTPException(status_code=404, detail="Series not found")
+    await store.set_series_owner(series_id, target["id"])
+    return {"ok": True, "owner": public_user(target)}
