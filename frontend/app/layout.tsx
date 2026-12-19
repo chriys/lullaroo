@@ -1,10 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, Instrument_Serif, Inter } from "next/font/google";
 
-import { AppShell } from "@/components/shell/AppShell";
-import { api } from "@/lib/api";
-import type { EngineConfig } from "@/lib/types";
-
 import "./globals.css";
 
 const display = Instrument_Serif({
@@ -52,19 +48,9 @@ export const viewport: Viewport = {
 
 export const dynamic = "force-dynamic";
 
-async function loadEngine(): Promise<EngineConfig | null> {
-  try {
-    const config = await api.config();
-    return config.engine;
-  } catch {
-    return null;
-  }
-}
-
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const engine = await loadEngine();
   return (
     <html
       lang="en"
@@ -72,7 +58,7 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-screen antialiased">
-        <AppShell engine={engine}>{children}</AppShell>
+        {children}
       </body>
     </html>
   );

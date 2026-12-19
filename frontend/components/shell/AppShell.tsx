@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ToastProvider } from "@/components/ui/Toast";
-import type { EngineConfig } from "@/lib/types";
+import { setKeyOwner } from "@/lib/keys";
+import type { EngineConfig, User } from "@/lib/types";
 
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -13,10 +14,16 @@ import { Topbar } from "./Topbar";
 export function AppShell({
   children,
   engine,
+  user,
+  authEnabled = true,
 }: {
   children: ReactNode;
   engine?: EngineConfig | null;
+  user?: User | null;
+  authEnabled?: boolean;
 }) {
+  // Before any child reads saved keys (children's effects run before ours).
+  setKeyOwner(user?.id ?? "");
   const [menuOpen, setMenuOpen] = useState(false);
   const pathname = usePathname();
   const reduce = useReducedMotion();
@@ -37,7 +44,7 @@ export function AppShell({
       <div className="noise" aria-hidden="true" />
       <div className="min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
         <div className="sticky top-0 hidden h-screen lg:block">
-          <Sidebar engine={engine} />
+          <Sidebar engine={engine} user={user} authEnabled={authEnabled} />
         </div>
 
         <div className="flex min-w-0 flex-col">
@@ -51,7 +58,7 @@ export function AppShell({
                 Written for the ear · Lullaroo studio
               </span>
               <span className="font-mono text-[0.52rem] uppercase tracking-[0.2em] text-faint/40">
-                LangGraph · DeepSeek · ElevenLabs / Chirp 3 HD · Stable Audio 3 · Flux
+                LangGraph · DeepSeek / Gemini · ElevenLabs / Chirp 3 HD · Stable Audio 3 · Flux
               </span>
               <span className="font-mono text-[0.52rem] uppercase tracking-[0.2em] text-faint/30">
                 Powered by Stability AI
@@ -83,6 +90,8 @@ export function AppShell({
             >
               <Sidebar
                 engine={engine}
+                user={user}
+                authEnabled={authEnabled}
                 onNavigate={() => setMenuOpen(false)}
                 onClose={() => setMenuOpen(false)}
               />

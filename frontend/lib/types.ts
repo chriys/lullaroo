@@ -646,3 +646,31 @@ export interface ResumeInput {
   content?: string | null;
   notes?: string | null;
 }
+
+// ----------------------------------------------------------------- accounts
+export type UserRole = "admin" | "member";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  disabled: boolean;
+  created_at: string | null;
+  last_login_at: string | null;
+}
+
+export interface AdminUser extends User {
+  series_count: number;
+}
+
+export interface Invite {
+  id: string;
+  kind: "invite" | "reset";
+  email: string;
+  role: UserRole;
+  user_id: string | null;
+  created_at: string;
+  expires_at: string;
+  expired: boolean;
+}

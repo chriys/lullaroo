@@ -26,6 +26,7 @@ from core.logging import get_logger
 from core.pronunciation import term_key
 from core.utils import now_iso, slugify
 from core.voices import archetype_for
+from memory.accounts import AccountsMixin
 from memory.models import CharacterBible, PronunciationEntry, SeriesBible
 
 logger = get_logger("lullaroo.memory")
@@ -164,7 +165,7 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     tmp.replace(path)
 
 
-class MemoryStore:
+class MemoryStore(AccountsMixin):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._conn: aiosqlite.Connection | None = None
@@ -181,6 +182,7 @@ class MemoryStore:
         await self._conn.commit()
         await self._migrate_episodes()
         await self._migrate_pronunciations()
+        await self._init_accounts()
         await self._seed_series()
         logger.info("memory store ready at %s", self.settings.db_path)
 
@@ -312,14 +314,25 @@ class MemoryStore:
                 logger.info("seeded series: %s", bible.title)
 
     # --------------------------------------------------------------- series
-    async def list_series(self, include_archived: bool = True) -> list[dict[str, Any]]:
-        clause = "" if include_archived else "WHERE s.status != 'archived'"
+    async def list_series(
+        self, include_archived: bool = True, owner_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """All series, or only ``owner_id``'s when given."""
+        conditions: list[str] = []
+        params: list[Any] = []
+        if not include_archived:
+            conditions.append("s.status != 'archived'")
+        if owner_id is not None:
+            conditions.append("s.owner_id = ?")
+            params.append(owner_id)
+        clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = await (
             await self.conn.execute(
                 "SELECT s.*, b.data AS bible FROM series s "
                 f"LEFT JOIN series_bibles b ON b.series_id = s.id {clause} "
                 "ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'developing' THEN 1 "
-                "ELSE 2 END, s.updated_at DESC"
+                "ELSE 2 END, s.updated_at DESC",
+                params,
             )
         ).fetchall()
         return [self._decode_series(row) for row in rows]
@@ -348,6 +361,7 @@ class MemoryStore:
         bible: SeriesBible,
         characters: CharacterBible,
         status: str = "active",
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
         base = slugify(bible.title, fallback="series")
         async with self._lock:
@@ -362,9 +376,9 @@ class MemoryStore:
             bible.updated_at = bible.updated_at or stamp
             characters.updated_at = characters.updated_at or stamp
             await self.conn.execute(
-                "INSERT INTO series (id, slug, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (series_id, slug, status, stamp, stamp),
+                "INSERT INTO series (id, slug, status, owner_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (series_id, slug, status, owner_id, stamp, stamp),
             )
             await self.conn.execute(
                 "INSERT INTO series_bibles (series_id, data, updated_at) VALUES (?, ?, ?)",
@@ -842,7 +856,24 @@ class MemoryStore:
         limit: int = 50,
         offset: int = 0,
         series_id: str | None = None,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Newest first; ``owner_id`` keeps only episodes of that user's series."""
+        if owner_id is not None:
+            params: list[Any] = [owner_id]
+            series_clause = ""
+            if series_id:
+                series_clause = "AND e.series_id = ? "
+                params.append(series_id)
+            rows = await (
+                await self.conn.execute(
+                    "SELECT e.* FROM episodes e JOIN series s ON s.id = e.series_id "
+                    f"WHERE s.owner_id = ? {series_clause}"
+                    "ORDER BY e.created_at DESC LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                )
+            ).fetchall()
+            return [self._decode_episode(row) for row in rows]
         if series_id:
             rows = await (
                 await self.conn.execute(

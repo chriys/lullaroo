@@ -17,6 +17,10 @@ import type {
   SeriesConcept,
   SeriesDetail,
   StudioConfig,
+  AdminUser,
+  Invite,
+  User,
+  UserRole,
 } from "./types";
 import { keyHeaders } from "./keys";
 
@@ -35,6 +39,36 @@ function requestBase(): string {
     return process.env.API_INTERNAL_URL.replace(/\/+$/, "");
   }
   return API_BASE;
+}
+
+/**
+ * Extra headers for server-side requests: server pages register a provider
+ * (lib/server-api.ts) that forwards the visitor's session cookie.
+ */
+type HeaderProvider = () => Promise<Record<string, string>>;
+let serverHeaders: HeaderProvider | null = null;
+
+export function setServerHeaders(provider: HeaderProvider): void {
+  serverHeaders = provider;
+}
+
+async function contextHeaders(): Promise<Record<string, string>> {
+  if (typeof window === "undefined") return serverHeaders ? await serverHeaders() : {};
+  return keyHeaders();
+}
+
+/** A 401 from the sign-in guard (not a missing-key 401): send the browser to /login. */
+function handleSignedOut(response: Response): void {
+  if (
+    typeof window !== "undefined" &&
+    response.status === 401 &&
+    response.headers.get("WWW-Authenticate") === "Session" &&
+    !window.location.pathname.startsWith("/login") &&
+    !window.location.pathname.startsWith("/invite")
+  ) {
+    const next = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.assign(`/login?next=${next}`);
+  }
 }
 
 /** Turn an API-relative artifact path into an absolute URL the browser can load. */
@@ -79,9 +113,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(`${requestBase()}${path}`, {
       ...init,
       cache: "no-store",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        ...keyHeaders(),
+        ...(await contextHeaders()),
         ...(init?.headers ?? {}),
       },
     });
@@ -92,6 +127,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
   if (!response.ok) {
+    handleSignedOut(response);
     let detail = `Request failed (${response.status})`;
     try {
       const payload = await response.json();
@@ -107,6 +143,48 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // ------------------------------------------------------------- accounts
+  me: () => request<{ user: User; auth_enabled: boolean }>("/auth/me"),
+  login: (email: string, password: string) =>
+    request<{ user: User }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>("/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+  viewInvite: (token: string) =>
+    request<{ kind: "invite" | "reset"; email: string; role: UserRole }>(
+      `/auth/invites/${encodeURIComponent(token)}`,
+    ),
+  acceptInvite: (token: string, body: { password: string; email?: string; name?: string }) =>
+    request<{ user: User }>(`/auth/invites/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listUsers: () => request<{ users: AdminUser[] }>("/admin/users"),
+  updateUser: (id: string, body: { role?: UserRole; disabled?: boolean; name?: string }) =>
+    request<{ user: User }>(`/admin/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  resetLink: (id: string) =>
+    request<{ invite: Invite; path: string }>(`/admin/users/${encodeURIComponent(id)}/reset`, {
+      method: "POST",
+    }),
+  listInvites: () => request<{ invites: Invite[] }>("/admin/invites"),
+  createInvite: (body: { email?: string; role: UserRole }) =>
+    request<{ invite: Invite; path: string }>("/admin/invites", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeInvite: (id: string) =>
+    request<{ ok: boolean }>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // --------------------------------------------------------------- studio
   config: () => request<StudioConfig>("/config"),
   health: () => request<HealthReport>("/health"),
 
@@ -268,6 +346,7 @@ export const api = {
         {
           method: "POST",
           cache: "no-store",
+          credentials: "include",
           headers: { "Content-Type": "application/json", ...keyHeaders() },
           body: JSON.stringify(body),
         },
@@ -276,6 +355,7 @@ export const api = {
       throw new ApiError(0, "The studio engine is unreachable. Start the FastAPI server on port 8000.");
     }
     if (!response.ok) {
+      handleSignedOut(response);
       let detail = `Preview failed (${response.status})`;
       try {
         const payload = await response.json();

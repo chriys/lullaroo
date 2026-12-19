@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from api.auth import admin_router, public_router
 from api.routes import router
 from core.config import get_settings
 from core.llm import LLMGateway
@@ -109,8 +110,10 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Content-Disposition", "X-Spoken-Text"],
+        expose_headers=["Content-Disposition", "X-Spoken-Text", "WWW-Authenticate"],
     )
+    app.include_router(public_router)
+    app.include_router(admin_router)
     app.include_router(router)
 
     @app.exception_handler(ProviderError)

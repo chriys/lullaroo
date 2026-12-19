@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 
 import { EpisodeRoom } from "@/components/episodes/EpisodeRoom";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
-import { ApiError, api, errorMessage } from "@/lib/api";
+import { ApiError, errorMessage } from "@/lib/api";
+import { api } from "@/lib/server-api";
 
 export const dynamic = "force-dynamic";
 

@@ -313,8 +313,29 @@ HTTPS, or leave `:80` to serve HTTP on the server IP. The API and studio ports
 publish no host ports, so they never clash with other apps on the server.
 If another proxy already owns 80/443, set `HTTP_PORT=8080` and `HTTPS_PORT=8443`
 in `.env`, keep `SITE_ADDRESS=:80`, and add `:8080` to `NEXT_PUBLIC_API_URL` and
-`CORS_ORIGINS` (plain HTTP: automatic certificates need ports 80/443). The app has no login yet: anyone with the address
-can open the studio and see every series and episode.
+`CORS_ORIGINS` (plain HTTP: automatic certificates need ports 80/443; passwords
+and keys then cross the network unencrypted, so prefer HTTPS for real users).
+
+### Accounts
+
+The studio is invite-only. Create the first admin once, inside the API
+container (the password is asked twice; your existing series become theirs):
+
+```bash
+docker compose exec api python -m api.admin_cli create-admin --email you@example.com --name "You"
+```
+
+Then sign in at `/login` and open **Team** to invite people (single-use links,
+valid 7 days — send them yourself), make someone admin, disable an account, or
+create a password-reset link. Members see only their own series and episodes;
+admins see everything. Locked out? `python -m api.admin_cli reset-link --email …`
+prints a reset link.
+
+- Passwords are hashed with scrypt; sessions are an HttpOnly, SameSite=Lax
+  cookie (Secure when served over HTTPS) lasting `SESSION_DAYS` (30).
+- Ten failed sign-ins from one address within 15 minutes are refused for a while.
+- `AUTH_ENABLED=false` turns accounts off (everyone is a local admin) — only for
+  local experiments.
 
 ### Bring your own key
 
@@ -335,7 +356,6 @@ keys pay:
 - The server never saves them: each run gets its own runtime built from the
   keys, held in memory until it pauses or ends; error messages are scrubbed.
 - Approving a gate or continuing an interrupted run sends the keys again.
-- Series and episodes are still shared by everyone who can open the studio.
 - The older `REQUIRE_USER_KEYS=true|false` still works (`user` / `server`).
 
 With sound design:

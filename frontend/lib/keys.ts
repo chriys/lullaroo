@@ -84,13 +84,36 @@ export const EMPTY_KEYS: UserKeys = {
   falKey: "",
 };
 
-const STORAGE_KEY = "lullaroo.keys.v1";
+const LEGACY_STORAGE_KEY = "lullaroo.keys.v1";
+let keyOwner = "";
+
+/**
+ * Keys are stored per signed-in account, so a second person signing in on the
+ * same browser never uses the first person's keys.  Set by the studio shell.
+ */
+export function setKeyOwner(userId: string): void {
+  keyOwner = userId;
+}
+
+function storageKey(): string {
+  return `${LEGACY_STORAGE_KEY}:${keyOwner || "anonymous"}`;
+}
+
+/** Keys saved before accounts existed go to the first account on this browser. */
+function adoptLegacyKeys(): void {
+  const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+  if (legacy && keyOwner && !window.localStorage.getItem(storageKey())) {
+    window.localStorage.setItem(storageKey(), legacy);
+  }
+  if (legacy && keyOwner) window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+}
 export const KEYS_CHANGED_EVENT = "lullaroo:keys";
 
 export function loadKeys(): UserKeys {
   if (typeof window === "undefined") return EMPTY_KEYS;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    adoptLegacyKeys();
+    const raw = window.localStorage.getItem(storageKey());
     if (!raw) return EMPTY_KEYS;
     return { ...EMPTY_KEYS, ...(JSON.parse(raw) as Partial<UserKeys>) };
   } catch {
@@ -102,12 +125,12 @@ export function saveKeys(keys: UserKeys): void {
   const trimmed = Object.fromEntries(
     Object.entries(keys).map(([name, value]) => [name, String(value ?? "").trim()]),
   ) as unknown as UserKeys;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+  window.localStorage.setItem(storageKey(), JSON.stringify(trimmed));
   window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
 }
 
 export function clearKeys(): void {
-  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(storageKey());
   window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
 }
 

@@ -28,7 +28,9 @@ export function useEpisodeStream(episodeId: string, initial: EpisodeSummary) {
   useEffect(() => {
     let disposed = false;
     let finished = false;
-    const source = new EventSource(`${API_BASE}/episodes/${episodeId}/stream`);
+    const source = new EventSource(`${API_BASE}/episodes/${episodeId}/stream`, {
+      withCredentials: true,
+    });
 
     source.onopen = () => {
       if (disposed) return;

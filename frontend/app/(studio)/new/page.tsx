@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { BriefComposer } from "@/components/new/BriefComposer";
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 import type { SeriesCard } from "@/lib/types";
 
 export const dynamic = "force-dynamic";

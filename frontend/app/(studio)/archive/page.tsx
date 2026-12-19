@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { ArchiveView } from "@/components/archive/ArchiveView";
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 import type { EpisodeCard, SeriesCard } from "@/lib/types";
 
 export const dynamic = "force-dynamic";

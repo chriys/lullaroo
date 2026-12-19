@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 function sectionFor(pathname: string): { trail: string[]; title: string } {
   if (pathname === "/") return { trail: ["Studio"], title: "Studio" };
   if (pathname.startsWith("/settings")) return { trail: ["Studio", "Settings"], title: "Settings" };
+  if (pathname.startsWith("/admin")) return { trail: ["Studio", "Team"], title: "Team" };
   if (pathname.startsWith("/archive")) return { trail: ["Studio", "Archive"], title: "Archive" };
   if (pathname === "/series/new") return { trail: ["Series", "New series"], title: "New series" };
   if (pathname.startsWith("/series/") && pathname.endsWith("/bibles")) {

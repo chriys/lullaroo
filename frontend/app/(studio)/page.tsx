@@ -10,7 +10,7 @@ import { SeriesCard } from "@/components/series/SeriesCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { SectionHeading } from "@/components/ui/SectionHeading";
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 import { formatLongDate } from "@/lib/format";
 import type {
   BiblesResponse,

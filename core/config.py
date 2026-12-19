@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     environment: Literal["dev", "prod"] = "dev"
     data_dir: Path = ROOT / "data" / "runtime"
 
+    # --------------------------------------------------------------- accounts
+    # Off only for local experiments and tests: everyone is a local admin.
+    auth_enabled: bool = True
+    session_days: float = 30
+    invite_days: float = 7
+    # Failed sign-ins allowed per client address in the window below.
+    login_attempts: int = 10
+    login_window_minutes: float = 15
+
     # --------------------------------------------------------- user keys
     # Whose keys pay for provider calls (LLM, narration, images):
     #   fallback (default): the director's own keys (Settings) where given,

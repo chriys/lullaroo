@@ -17,11 +17,12 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from agents import concept_strategist, pronunciation_scout
 from agents.base import AgentContext
+from api.auth import can_access, current_user, optional_user, owner_filter, require_user
 from api.genres import LAST_REVIEWED, get_genre, public_genres
 from api.keycheck import check_keys
 from api.presets import FORMULAS, LENGTH_OPTIONS, TONE_PRESETS
@@ -60,7 +61,7 @@ from memory.models import (
 from memory.store import DEFAULT_SERIES_ID, PronunciationLocked
 from tools.tts import TTSRequestError, tts_provider_name
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
 POLL_SECONDS = 0.8
 KEEPALIVE_SECONDS = 15.0
@@ -155,17 +156,24 @@ def _graph(request: Request) -> Any:
 
 
 async def _require_episode(request: Request, episode_id: str) -> dict[str, Any]:
-    row = await _runtime(request).store.get_episode(episode_id)
+    """The episode, if it exists and the user owns its series (or is an admin)."""
+    store = _runtime(request).store
+    row = await store.get_episode(episode_id)
     if row is None:
+        raise HTTPException(status_code=404, detail="Episode not found")
+    series = await store.get_series(row.get("series_id") or DEFAULT_SERIES_ID)
+    if series is None or not can_access(current_user(request), series):
+        # Same answer as a missing episode: others' work is not even confirmed.
         raise HTTPException(status_code=404, detail="Episode not found")
     return row
 
 
 async def _require_series(request: Request, series_id: str) -> dict[str, Any]:
+    """The series, if it exists and the user owns it (or is an admin)."""
     record = await _runtime(request).store.get_series(series_id)
     if record is None:
         record = await _runtime(request).store.find_series_by_slug(series_id)
-    if record is None:
+    if record is None or not can_access(current_user(request), record):
         raise HTTPException(status_code=404, detail="Series not found")
     return record
 
@@ -174,7 +182,8 @@ async def _series_cards(
     request: Request, records: list[dict[str, Any]] | None = None
 ) -> list[dict[str, Any]]:
     runtime = _runtime(request)
-    records = records if records is not None else await runtime.store.list_series()
+    if records is None:
+        records = await runtime.store.list_series(owner_id=owner_filter(request))
     cards: list[dict[str, Any]] = []
     for record in records:
         series_id = record["id"]
@@ -203,8 +212,13 @@ async def _series_card(request: Request, record: dict[str, Any]) -> dict[str, An
 # --------------------------------------------------------------------- engine
 @router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
+    """Public (container health check); episode counts only for a signed-in user."""
     runtime = _runtime(request)
-    rows = await runtime.store.list_episodes(limit=500)
+    user = await optional_user(request)
+    rows: list[dict[str, Any]] = []
+    if user is not None:
+        owner = None if user.get("role") == "admin" else user["id"]
+        rows = await runtime.store.list_episodes(limit=100, owner_id=owner)
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
@@ -273,7 +287,9 @@ async def list_series(
     request: Request,
     include_archived: bool = Query(default=True),
 ) -> dict[str, Any]:
-    records = await _runtime(request).store.list_series(include_archived=include_archived)
+    records = await _runtime(request).store.list_series(
+        include_archived=include_archived, owner_id=owner_filter(request)
+    )
     cards = await _series_cards(request, records)
     return {"series": cards, "count": len(cards)}
 
@@ -322,7 +338,9 @@ async def create_series(request: Request, body: CreateSeriesRequest) -> dict[str
     concept = body.concept
     bible = concept_strategist.concept_to_bible(concept)
     characters = concept_strategist.concept_to_characters(concept)
-    record = await runtime.store.create_series(bible=bible, characters=characters)
+    record = await runtime.store.create_series(
+        bible=bible, characters=characters, owner_id=current_user(request)["id"]
+    )
     card = await _series_card(request, record)
     return {"series": card}
 
@@ -423,10 +441,13 @@ async def list_episodes(
     series_id: str | None = Query(default=None, max_length=80),
 ) -> dict[str, Any]:
     runtime = _runtime(request)
+    owner = owner_filter(request)
     rows = await runtime.store.list_episodes(
-        limit=limit, offset=offset, series_id=series_id
+        limit=limit, offset=offset, series_id=series_id, owner_id=owner
     )
-    records = {record["id"]: record for record in await runtime.store.list_series()}
+    records = {
+        record["id"]: record for record in await runtime.store.list_series(owner_id=owner)
+    }
     return {
         "episodes": [episode_card(row, records.get(row.get("series_id") or "")) for row in rows],
         "count": len(rows),

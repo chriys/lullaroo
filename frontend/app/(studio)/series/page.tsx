@@ -5,7 +5,7 @@ import Link from "next/link";
 import { SeriesCard } from "@/components/series/SeriesCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 import type { SeriesCard as SeriesCardType } from "@/lib/types";
 
 export const dynamic = "force-dynamic";

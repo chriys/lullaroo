@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { BiblesView } from "@/components/bibles/BiblesView";
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 
 export const dynamic = "force-dynamic";
 

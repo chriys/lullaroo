@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-import { api } from "@/lib/api";
+import { api } from "@/lib/server-api";
 
 export const dynamic = "force-dynamic";
 

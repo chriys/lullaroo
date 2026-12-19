@@ -38,6 +38,7 @@ HEADERS = {
 def server_settings(tmp_path: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "data_dir": tmp_path,
+        "auth_enabled": False,  # accounts are covered in test_auth.py
         "require_user_keys": True,
         "demo_mode": "auto",
         "llm_provider": "deepseek",

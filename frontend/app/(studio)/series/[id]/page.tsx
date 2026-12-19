@@ -19,7 +19,8 @@ import { SeriesEpisodes } from "@/components/series/SeriesEpisodes";
 import { SeriesStatusActions } from "@/components/series/SeriesStatusActions";
 import { Badge } from "@/components/ui/Badge";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
-import { ApiError, api, errorMessage, mediaUrl } from "@/lib/api";
+import { ApiError, errorMessage, mediaUrl } from "@/lib/api";
+import { api } from "@/lib/server-api";
 import { pluralize, relativeTime } from "@/lib/format";
 import type { EpisodeCard, SeriesDetail } from "@/lib/types";
 

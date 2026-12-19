@@ -1,12 +1,23 @@
 "use client";
 
-import { KeyRound, LayoutGrid, Layers3, LibraryBig, Plus, X } from "lucide-react";
+import {
+  KeyRound,
+  LayoutGrid,
+  Layers3,
+  LibraryBig,
+  LogOut,
+  Plus,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 
 import { Wordmark } from "@/components/brand/Mark";
 import { cn } from "@/lib/format";
-import type { EngineConfig } from "@/lib/types";
+import { api } from "@/lib/api";
+import type { EngineConfig, User } from "@/lib/types";
 
 import { EngineStatus } from "./EngineStatus";
 
@@ -17,16 +28,23 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: KeyRound, hint: "Your keys" },
 ];
 
+const ADMIN_NAV = { href: "/admin", label: "Team", icon: ShieldCheck, hint: "Accounts" };
+
 export function Sidebar({
   engine,
+  user,
+  authEnabled = true,
   onNavigate,
   onClose,
 }: {
   engine?: EngineConfig | null;
+  user?: User | null;
+  authEnabled?: boolean;
   onNavigate?: () => void;
   onClose?: () => void;
 }) {
   const pathname = usePathname();
+  const nav = user?.role === "admin" && authEnabled ? [...NAV, ADMIN_NAV] : NAV;
 
   return (
     <aside className="flex h-full flex-col border-r border-white/[0.07] bg-canvas/60 px-4 pb-5 pt-6 backdrop-blur-xl">
@@ -63,7 +81,7 @@ export function Sidebar({
 
       <nav className="mt-7 flex flex-col gap-1">
         <p className="eyebrow mb-2 px-2.5">Workspace</p>
-        {NAV.map((item) => {
+        {nav.map((item) => {
           const active =
             item.href === "/"
               ? pathname === "/" || pathname.startsWith("/episodes")
@@ -114,10 +132,46 @@ export function Sidebar({
           </p>
         </Link>
         <EngineStatus engine={engine} />
+        {user && authEnabled ? <UserCard user={user} /> : null}
         <p className="px-1 font-mono text-[0.5rem] uppercase tracking-[0.18em] text-faint/60">
           Lullaroo · v0.1.0
         </p>
       </div>
     </aside>
+  );
+}
+
+function UserCard({ user }: { user: User }) {
+  const [leaving, setLeaving] = useState(false);
+  async function signOut() {
+    setLeaving(true);
+    try {
+      await api.logout();
+    } finally {
+      window.location.assign("/login");
+    }
+  }
+  return (
+    <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-black/20 p-3">
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-amber/15 font-mono text-[0.7rem] uppercase text-amber">
+        {(user.name || user.email).slice(0, 1)}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[0.74rem] text-cream">{user.name || user.email}</p>
+        <p className="truncate font-mono text-[0.5rem] uppercase tracking-[0.14em] text-faint">
+          {user.role === "admin" ? "Admin" : "Member"}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => void signOut()}
+        disabled={leaving}
+        className="rounded-lg p-2 text-faint transition hover:bg-white/5 hover:text-cream disabled:opacity-50"
+        aria-label="Sign out"
+        title="Sign out"
+      >
+        <LogOut className="size-3.5" />
+      </button>
+    </div>
   );
 }
