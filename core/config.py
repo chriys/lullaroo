@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +35,11 @@ class Settings(BaseSettings):
     # --------------------------------------------------------------- accounts
     # Off only for local experiments and tests: everyone is a local admin.
     auth_enabled: bool = True
+    # Created at startup when the studio has no admin yet (never overwritten:
+    # after that, change the password in Settings).
+    admin_email: str = ""
+    admin_password: SecretStr = SecretStr("")
+    admin_name: str = "Admin"
     session_days: float = 30
     invite_days: float = 7
     # Failed sign-ins allowed per client address in the window below.

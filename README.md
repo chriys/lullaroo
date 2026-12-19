@@ -318,12 +318,17 @@ and keys then cross the network unencrypted, so prefer HTTPS for real users).
 
 ### Accounts
 
-The studio is invite-only. Create the first admin once, inside the API
-container (the password is asked twice; your existing series become theirs):
+The studio is invite-only. Put the first admin in `.env`; it is created when
+the app starts and has no admin yet, and takes over your existing series:
 
-```bash
-docker compose exec api python -m api.admin_cli create-admin --email you@example.com --name "You"
 ```
+ADMIN_EMAIL=you@example.com
+ADMIN_PASSWORD=at-least-10-characters
+```
+
+It is never changed afterwards (change the password in Settings). Without them,
+the logs say so; you can also create an admin by hand:
+`docker compose exec api python -m api.admin_cli create-admin --email you@example.com`.
 
 Then sign in at `/login` and open **Team** to invite people (single-use links,
 valid 7 days — send them yourself), make someone admin, disable an account, or

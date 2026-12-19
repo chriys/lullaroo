@@ -27,6 +27,7 @@ from core.provider_errors import ProviderError
 from graph.build import build_graph
 from graph.runner import RunManager
 from graph.runtime import Runtime
+from memory.bootstrap import ensure_admin
 from memory.store import MemoryStore
 from tools.artifacts import ArtifactStore
 from tools.images import ImageTool
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     store = MemoryStore(settings)
     await store.init()
+    await ensure_admin(store, settings)
     llm = LLMGateway(settings)
     runtime = Runtime(
         settings=settings,
