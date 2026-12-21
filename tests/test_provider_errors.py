@@ -88,3 +88,30 @@ async def test_narration_stops_with_a_clear_error_when_credits_run_out(tmp_path:
         )
     assert caught.value.kind == "credit" and "ElevenLabs" in str(caught.value)
     assert calls == 1  # stopped at once instead of rendering a silent episode
+
+
+class _GeminiBadKey:
+    """Gemini's OpenAI endpoint: a 400 whose reason sits in a JSON list body."""
+
+    def bind(self, **_kwargs: Any) -> _GeminiBadKey:
+        return self
+
+    async def ainvoke(self, _messages: Any) -> Any:
+        request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/")
+        body = '[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]'
+        raise APIStatusError(
+            "Error code: 400",
+            response=httpx.Response(400, request=request, text=body),
+            body=None,
+        )
+
+
+async def test_gemini_bad_key_400_reads_the_body_and_says_so() -> None:
+    settings = Settings(_env_file=None, llm_provider="gemini", gemini_api_key="k", demo_mode="off")
+    gateway = LLMGateway(settings)
+    gateway._client = _GeminiBadKey()  # type: ignore[assignment]
+    with pytest.raises(ProviderError) as caught:
+        await gateway.generate_json(
+            node="concept_strategist", system="s", user="u", schema=TTSSegment
+        )
+    assert caught.value.kind == "key" and "Gemini" in str(caught.value)

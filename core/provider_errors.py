@@ -76,7 +76,10 @@ class ProviderError(RuntimeError):
 
     def restated(self, then: str) -> ProviderError:
         """The same problem, ending with a different next step."""
-        return explain(self.status, self.text, provider=self.provider, role=self.role, then=then) or self
+        return (
+            explain(self.status, self.text, provider=self.provider, role=self.role, then=then)
+            or self
+        )
 
 
 def llm_provider_name(base_url: str) -> str:
@@ -140,9 +143,25 @@ def explain(
             f"{provider} rejected the API key ({role}). Check the key"
             f" (Settings, or the server's .env), then {then}."
         )
-    return ProviderError(
-        message, provider=provider, kind=kind, role=role, status=status, text=text
-    )
+    return ProviderError(message, provider=provider, kind=kind, role=role, status=status, text=text)
+
+
+def error_text(exc: BaseException) -> str:
+    """The exception message plus the provider's response body.
+
+    Some providers (Gemini's OpenAI-compatible endpoint) wrap their error in
+    a JSON list the OpenAI SDK cannot read, so the message is only
+    ``Error code: 400`` and the reason lives in the body alone.
+    """
+    text = str(exc)
+    response = getattr(exc, "response", None)
+    try:
+        body = response.text if response is not None else ""
+    except Exception:  # streamed or closed responses
+        body = ""
+    if body and body not in text:
+        text = f"{text} {body[:2000]}"
+    return text
 
 
 def status_of(exc: BaseException) -> int | None:

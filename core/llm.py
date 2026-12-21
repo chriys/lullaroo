@@ -24,7 +24,7 @@ from typing_extensions import TypedDict
 from core.config import Settings
 from core.language import with_language_directive
 from core.logging import get_logger
-from core.provider_errors import explain, llm_provider_name
+from core.provider_errors import error_text, explain, llm_provider_name
 from core.utils import JsonParseError, extract_json, truncate
 
 logger = get_logger("lullaroo.llm")
@@ -155,9 +155,7 @@ class LLMGateway:
     ) -> str:
         client = self._client_or_raise()
         bind_kwargs: dict[str, Any] = {
-            "temperature": (
-                self.settings.llm_temperature if temperature is None else temperature
-            )
+            "temperature": (self.settings.llm_temperature if temperature is None else temperature)
         }
         if max_tokens is not None:
             bind_kwargs["max_tokens"] = max_tokens
@@ -172,13 +170,15 @@ class LLMGateway:
                 [SystemMessage(content=system), HumanMessage(content=user)]
             )
         except APIStatusError as exc:
+            text = error_text(exc)
             problem = explain(
                 exc.status_code,
-                str(exc),
+                text,
                 provider=llm_provider_name(self.settings.llm_endpoint),
                 role="writing model",
             )
             if problem is None:
+                logger.warning("agent=%s provider error %s: %s", node, exc.status_code, text[:500])
                 raise
             logger.warning("agent=%s provider refused: %s", node, problem.kind)
             raise problem from exc
