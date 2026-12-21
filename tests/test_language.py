@@ -48,3 +48,51 @@ async def test_graph_nodes_run_in_the_series_language(monkeypatch: Any) -> None:
     await prepare.ainvoke({"series_bible": {"language": "fr"}})
     await prepare.ainvoke({"series_bible": {}})
     assert seen == ["fr", "en"]
+
+
+async def test_language_scope_works_with_async_with() -> None:
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def runtime():  # type: ignore[no-untyped-def]
+        yield "rt"
+
+    async with runtime() as rt, language_scope("fr"):
+        assert rt == "rt" and current_language() == "fr"
+    assert current_language() == "en"
+
+
+def test_ideas_route_runs_in_the_requested_language(tmp_path: Any, monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from agents import concept_strategist
+    from api import routes
+    from core.config import Settings
+    from memory.models import SeriesConcept
+
+    ENGINE = routes.public_genres()[0]["id"]  # noqa: N806
+    seen: list[str] = []
+
+    real_run = concept_strategist.run
+
+    async def spy_run(ctx: Any, **kwargs: Any) -> list[SeriesConcept]:
+        seen.append(current_language())
+        return await real_run(ctx, **kwargs)  # demo mode: no provider call
+
+    monkeypatch.setattr(concept_strategist, "run", spy_run)
+    settings = Settings(_env_file=None, data_dir=tmp_path, auth_enabled=False, demo_mode="on")
+    runtime = SimpleNamespace(settings=settings, llm=None)
+    runtime.with_keys = lambda _keys: runtime
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.runtime = runtime
+
+    response = TestClient(app).post(
+        "/api/series/ideas", json={"engine_ids": [ENGINE], "language": "fr"}
+    )
+    assert response.status_code == 200, response.text
+    assert seen == ["fr"]
+    assert response.json()["concepts"][0]["language"] == "fr"

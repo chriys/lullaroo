@@ -9,11 +9,9 @@ hand: the graph sets it for each node, and routes set it around their calls.
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 LanguageId = Literal["en", "fr"]
 LANGUAGE_IDS: tuple[str, ...] = ("en", "fr")
@@ -65,14 +63,28 @@ def current_language() -> str:
     return _story_language.get()
 
 
-@contextlib.contextmanager
-def language_scope(value: str | None) -> Iterator[None]:
-    """Write every LLM call inside this context in ``value``."""
-    token = _story_language.set(normalize_language(value))
-    try:
-        yield
-    finally:
-        _story_language.reset(token)
+class language_scope:  # noqa: N801 - used like a function
+    """Write every LLM call inside this context in ``value``.
+
+    Works with both ``with`` and ``async with``, so routes can combine it
+    with their async runtime context in one statement.
+    """
+
+    def __init__(self, value: str | None) -> None:
+        self._value = normalize_language(value)
+        self._token: Any = None
+
+    def __enter__(self) -> None:
+        self._token = _story_language.set(self._value)
+
+    def __exit__(self, *_exc: object) -> None:
+        _story_language.reset(self._token)
+
+    async def __aenter__(self) -> None:
+        self.__enter__()
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.__exit__(*exc)
 
 
 def with_language_directive(system: str) -> str:
