@@ -16,7 +16,9 @@ import type {
   SeriesCard,
   SeriesConcept,
   SeriesDetail,
+  SeriesLanguage,
   StudioConfig,
+  TTSProviderId,
   AdminSeries,
   AdminUser,
   Invite,
@@ -235,15 +237,23 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  createSeries: (concept: SeriesConcept) =>
+  createSeries: (
+    concept: SeriesConcept,
+    voice?: { tts_provider: TTSProviderId; narrator_voice: string } | null,
+  ) =>
     request<{ series: SeriesCard }>("/series", {
       method: "POST",
-      body: JSON.stringify({ concept }),
+      body: JSON.stringify({ concept, ...(voice ?? {}) }),
     }),
 
   updateSeries: (
     id: string,
-    body: Partial<Pick<SeriesCard, "status" | "title" | "logline" | "audience" | "platform" | "release_cadence">>,
+    body: Partial<
+      Pick<
+        SeriesCard,
+        "status" | "title" | "logline" | "audience" | "platform" | "release_cadence" | "language"
+      >
+    > & { tts_provider?: TTSProviderId; narrator_voice?: string },
   ) =>
     request<{ series: SeriesCard }>(`/series/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -351,35 +361,32 @@ export const api = {
     seriesId: string,
     body: { term: string; say_as?: string; sample?: string },
   ): Promise<{ url: string; spoken: string }> => {
-    let response: Response;
-    try {
-      response = await fetch(
-        `${API_BASE}/series/${encodeURIComponent(seriesId)}/pronunciations/preview`,
-        {
-          method: "POST",
-          cache: "no-store",
-          credentials: "include",
-          headers: { "Content-Type": "application/json", ...keyHeaders() },
-          body: JSON.stringify(body),
-        },
-      );
-    } catch {
-      throw new ApiError(0, "The studio engine is unreachable. Start the FastAPI server on port 8000.");
-    }
-    if (!response.ok) {
-      handleSignedOut(response);
-      let detail = `Preview failed (${response.status})`;
-      try {
-        const payload = await response.json();
-        if (typeof payload?.detail === "string") detail = payload.detail;
-      } catch {
-        // keep the generic message
-      }
-      throw new ApiError(response.status, detail);
-    }
+    const response = await fetchAudio(
+      `/series/${encodeURIComponent(seriesId)}/pronunciations/preview`,
+      body,
+    );
     const spoken = decodeURIComponent(response.headers.get("X-Spoken-Text") ?? "");
     return { url: URL.createObjectURL(await response.blob()), spoken };
   },
+
+  /** Hear a narrator voice. The first play is spoken (a few credits); replays are free. */
+  previewVoice: async (body: {
+    voice: string;
+    tts_provider?: TTSProviderId;
+    language?: SeriesLanguage;
+    text?: string;
+  }): Promise<{ url: string; cached: boolean }> => {
+    const response = await fetchAudio("/voices/preview", body);
+    const cached = response.headers.get("X-Preview-Cache") === "hit";
+    return { url: URL.createObjectURL(await response.blob()), cached };
+  },
+
+  /** A new series: this one's bible and characters in another language. */
+  translateSeries: (id: string, language: SeriesLanguage) =>
+    request<{ series: SeriesCard }>(`/series/${encodeURIComponent(id)}/translate`, {
+      method: "POST",
+      body: JSON.stringify({ language }),
+    }),
 
   saveCharacterBible: (seriesId: string, body: CharacterBible) =>
     request<CharacterBible>(
@@ -390,6 +397,34 @@ export const api = {
       },
     ),
 };
+
+/** POST JSON and get audio back, with the same errors as ``request``. */
+async function fetchAudio(path: string, body: unknown): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      cache: "no-store",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...keyHeaders() },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "The studio engine is unreachable. Start the FastAPI server on port 8000.");
+  }
+  if (!response.ok) {
+    handleSignedOut(response);
+    let detail = `Preview failed (${response.status})`;
+    try {
+      const payload = await response.json();
+      if (typeof payload?.detail === "string") detail = payload.detail;
+    } catch {
+      // keep the generic message
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return response;
+}
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.detail;

@@ -397,6 +397,8 @@ export interface HealthReport {
 export interface SeriesBible {
   title: string;
   language?: SeriesLanguage;
+  narrator_voices?: Partial<Record<TTSProviderId, string>>;
+  translated_from?: string;
   logline: string;
   premise: string;
   genre: string;
@@ -429,6 +431,10 @@ export interface SeriesCard {
   id: string;
   slug: string;
   language?: SeriesLanguage;
+  /** Narration provider id → the voice chosen for this series. */
+  narrator_voices?: Partial<Record<TTSProviderId, string>>;
+  /** Id of the series this one was translated from, if any. */
+  translated_from?: string;
   status: "developing" | "active" | "archived";
   title: string;
   logline: string;

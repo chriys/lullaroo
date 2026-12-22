@@ -213,6 +213,13 @@ class SeriesBible(BaseModel):
     continuity_ledger: list[str] = Field(
         default_factory=list, description="one line per produced episode: what is now canon"
     )
+    narrator_voices: dict[str, str] = Field(
+        default_factory=dict,
+        description="narration provider id → the voice id chosen for this series",
+    )
+    translated_from: str = Field(
+        default="", description="id of the series this one was translated from"
+    )
     updated_at: str = ""
 
 

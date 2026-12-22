@@ -15,7 +15,9 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { VoicePicker } from "@/components/voices/VoicePicker";
 import { Badge } from "@/components/ui/Badge";
+import { useNarrationConfig } from "@/hooks/useNarrationConfig";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
@@ -28,6 +30,7 @@ import {
   type Character,
   type SeriesBible,
   type SeriesLanguage,
+  type TTSProviderId,
 } from "@/lib/types";
 
 type Tab = "series" | "cast";
@@ -408,6 +411,12 @@ export function BiblesView({ seriesId }: { seriesId: string }) {
                     </label>
                   ))}
                 </div>
+
+                <SeriesNarrator
+                  voices={draft.narrator_voices ?? {}}
+                  language={draft.language ?? "en"}
+                  onChange={(narrator_voices) => patch({ narrator_voices })}
+                />
               </div>
 
               <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
@@ -792,6 +801,63 @@ function BiblesSkeleton() {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The series' narrator, per narration engine, chosen by ear. */
+function SeriesNarrator({
+  voices,
+  language,
+  onChange,
+}: {
+  voices: Partial<Record<TTSProviderId, string>>;
+  language: SeriesLanguage;
+  onChange: (voices: Partial<Record<TTSProviderId, string>>) => void;
+}) {
+  const { providers, defaultProvider, loading } = useNarrationConfig();
+  const [providerId, setProviderId] = useState<TTSProviderId | null>(null);
+  const active =
+    providers.find((item) => item.id === (providerId ?? defaultProvider)) ?? providers[0];
+  if (loading || !active) return null;
+  const value = voices[active.id] ?? active.default_voice;
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-black/20 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="label">Series narrator</span>
+          <p className="text-[0.62rem] text-faint">
+            Heard in every new episode. Press play to compare voices; save to keep.
+          </p>
+        </div>
+        {providers.length > 1 ? (
+          <div className="flex gap-1">
+            {providers.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setProviderId(item.id)}
+                aria-pressed={item.id === active.id}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 font-mono text-[0.5rem] uppercase tracking-[0.1em] transition",
+                  item.id === active.id
+                    ? "border-amber/40 text-amber"
+                    : "border-white/10 text-faint hover:text-cream",
+                )}
+              >
+                {item.short_label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <VoicePicker
+        className="mt-3"
+        provider={active}
+        value={value}
+        language={language}
+        onChange={(voiceId) => onChange({ ...voices, [active.id]: voiceId })}
+      />
     </div>
   );
 }

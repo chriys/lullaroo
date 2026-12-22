@@ -15,6 +15,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { KeysNotice } from "@/components/settings/KeysNotice";
+import { VoicePicker } from "@/components/voices/VoicePicker";
+import { useNarrationConfig } from "@/hooks/useNarrationConfig";
 import { Button } from "@/components/ui/Button";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { ScoreRing } from "@/components/ui/ScoreRing";
@@ -53,6 +55,15 @@ export function SeriesWizard() {
   const [generating, setGenerating] = useState(false);
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const narration = useNarrationConfig();
+  const narrationProvider =
+    narration.providers.find((item) => item.id === narration.defaultProvider) ??
+    narration.providers[0] ??
+    null;
+  const [narratorVoice, setNarratorVoice] = useState("");
+  const chosenVoice =
+    narratorVoice || narrationProvider?.default_voice || narrationProvider?.voices[0]?.id || "";
 
   async function load() {
     setLoading(true);
@@ -130,7 +141,12 @@ export function SeriesWizard() {
     setCreating(true);
     setActionError(null);
     try {
-      const result = await api.createSeries(concept);
+      const result = await api.createSeries(
+        concept,
+        narrationProvider && chosenVoice
+          ? { tts_provider: narrationProvider.id, narrator_voice: chosenVoice }
+          : null,
+      );
       toast({
         title: "Series greenlit.",
         description: `${result.series.title} is in the room. Brief its first episode next.`,
@@ -567,6 +583,23 @@ export function SeriesWizard() {
                       ))}
                     </div>
                   </div>
+
+                  {narrationProvider ? (
+                    <div className="mt-6">
+                      <p className="eyebrow">Series narrator</p>
+                      <p className="mt-1 mb-3 text-[0.7rem] leading-relaxed text-muted">
+                        One voice tells every episode. Press play to hear each one read a line
+                        in {concept.language === "fr" ? "French" : "English"}, then pick yours.
+                        You can change it later in the bibles.
+                      </p>
+                      <VoicePicker
+                        provider={narrationProvider}
+                        value={chosenVoice}
+                        onChange={setNarratorVoice}
+                        language={concept.language ?? language}
+                      />
+                    </div>
+                  ) : null}
 
                   {actionError ? (
                     <p className="mt-4 text-[0.72rem] text-rose">{actionError}</p>

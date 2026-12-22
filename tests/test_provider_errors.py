@@ -115,3 +115,51 @@ async def test_gemini_bad_key_400_reads_the_body_and_says_so() -> None:
             node="concept_strategist", system="s", user="u", schema=TTSSegment
         )
     assert caught.value.kind == "key" and "Gemini" in str(caught.value)
+
+
+class _BusyThenFine:
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.calls = 0
+
+    def bind(self, **_kwargs: Any) -> _BusyThenFine:
+        return self
+
+    async def ainvoke(self, _messages: Any) -> Any:
+        self.calls += 1
+        if self.calls <= self.failures:
+            request = httpx.Request(
+                "POST", "https://generativelanguage.googleapis.com/v1beta/openai/"
+            )
+            raise APIStatusError(
+                "Error code: 503 - The model is overloaded.",
+                response=httpx.Response(503, request=request),
+                body=None,
+            )
+        from langchain_core.messages import AIMessage
+
+        return AIMessage(content="fine")
+
+
+async def test_busy_provider_is_retried_then_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core import llm as llm_module
+
+    waits: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(llm_module.asyncio, "sleep", no_sleep)
+    settings = Settings(_env_file=None, llm_provider="gemini", gemini_api_key="k", demo_mode="off")
+
+    gateway = LLMGateway(settings)
+    gateway._client = _BusyThenFine(failures=2)  # type: ignore[assignment]
+    assert await gateway.generate_text(node="writer", system="s", user="u") == "fine"
+    assert waits == list(llm_module.BUSY_RETRY_SECONDS)
+
+    gateway = LLMGateway(settings)
+    gateway._client = _BusyThenFine(failures=9)  # type: ignore[assignment]
+    with pytest.raises(ProviderError) as caught:
+        await gateway.generate_text(node="writer", system="s", user="u")
+    assert caught.value.kind == "busy"
+    assert gateway._client.calls == 3  # type: ignore[attr-defined]

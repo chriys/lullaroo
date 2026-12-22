@@ -85,6 +85,21 @@ encoded once. The episode's **Listen & read** tab puts the player beside the scr
 speaker bands, who is speaking now, and the script following the audio line by line —
 click a line to hear it.
 
+**Hear a voice before choosing it.** Every voice picker (greenlight, series bible,
+episode brief) has a play button that reads a short line in the series' language.
+The pick on the series becomes its narrator: each new episode starts with it, and a
+brief can still override it. A sample is spoken once by the provider (a few
+credits) and kept under `DATA_DIR/voice-samples/`, keyed by provider, model, voice,
+language and text, so every replay — by anyone — is free.
+
+**Translate a series.** *Translate to Français / English* on a series page makes a
+new series in the other language; the original and its episodes stay as they are.
+The writing model translates the series bible, the characters and the story so far
+(the continuity ledger) in small chunks of numbered strings that are put back in
+place, so names, ids, scores and settings cannot change. Image prompts stay in
+English, which image models read best. The series voice comes along, and new
+episodes in the copy are written and voiced in the new language.
+
 Existing databases migrate in place: the original Salt House bible becomes series
 `#1` and prior episodes are assigned to it automatically.
 
@@ -433,7 +448,9 @@ self-hosted.
 | `POST` | `/api/series/ideas` | Generate three concepts from a genre engine |
 | `POST` | `/api/series` | Greenlight a concept and scaffold both bibles |
 | `GET` | `/api/series/{id}` | Series detail, bibles and metadata |
-| `PATCH` | `/api/series/{id}` | Update title/logline/audience or archive/restore |
+| `PATCH` | `/api/series/{id}` | Update title/logline/audience/language/narrator voice or archive/restore |
+| `POST` | `/api/series/{id}/translate` | New copy of the series in the other language |
+| `POST` | `/api/voices/preview` | Hear a narrator voice (cached after the first play) |
 | `GET` | `/api/series/{id}/episodes` | Episodes scoped to the series |
 | `GET` | `/api/series/{id}/bibles` | Scoped series + character bibles |
 | `GET`/`PUT` | `/api/series/{id}/bibles/series` | Series bible |

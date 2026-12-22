@@ -8,6 +8,7 @@ before failing, which keeps long graph runs resilient.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import time
@@ -28,6 +29,10 @@ from core.provider_errors import error_text, explain, llm_provider_name
 from core.utils import JsonParseError, extract_json, truncate
 
 logger = get_logger("lullaroo.llm")
+
+# Waits before retrying a provider that says it is overloaded (503, 529).
+BUSY_RETRY_SECONDS: tuple[float, ...] = (3.0, 8.0)
+
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
@@ -165,23 +170,32 @@ class LLMGateway:
         system = with_language_directive(system)
         started = time.perf_counter()
         logger.info("agent=%s model=%s start", node, self.settings.llm_name)
-        try:
-            response = await chat.ainvoke(
-                [SystemMessage(content=system), HumanMessage(content=user)]
-            )
-        except APIStatusError as exc:
-            text = error_text(exc)
-            problem = explain(
-                exc.status_code,
-                text,
-                provider=llm_provider_name(self.settings.llm_endpoint),
-                role="writing model",
-            )
-            if problem is None:
-                logger.warning("agent=%s provider error %s: %s", node, exc.status_code, text[:500])
-                raise
-            logger.warning("agent=%s provider refused: %s", node, problem.kind)
-            raise problem from exc
+        for wait in (*BUSY_RETRY_SECONDS, None):
+            try:
+                response = await chat.ainvoke(
+                    [SystemMessage(content=system), HumanMessage(content=user)]
+                )
+                break
+            except APIStatusError as exc:
+                text = error_text(exc)
+                problem = explain(
+                    exc.status_code,
+                    text,
+                    provider=llm_provider_name(self.settings.llm_endpoint),
+                    role="writing model",
+                )
+                if problem is None:
+                    logger.warning(
+                        "agent=%s provider error %s: %s", node, exc.status_code, text[:500]
+                    )
+                    raise
+                if problem.kind == "busy" and wait is not None:
+                    # Overloads pass in seconds; a short wait beats failing the step.
+                    logger.warning("agent=%s provider busy, retrying in %.0fs", node, wait)
+                    await asyncio.sleep(wait)
+                    continue
+                logger.warning("agent=%s provider refused: %s", node, problem.kind)
+                raise problem from exc
         latency = time.perf_counter() - started
         text = _content_to_text(response.content).strip()
         prompt_tokens, completion_tokens = _token_usage(response)

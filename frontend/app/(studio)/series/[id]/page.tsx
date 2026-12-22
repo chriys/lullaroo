@@ -17,6 +17,7 @@ import { CharacterEvolution } from "@/components/series/CharacterEvolution";
 import { PronunciationLexicon } from "@/components/series/PronunciationLexicon";
 import { SeriesEpisodes } from "@/components/series/SeriesEpisodes";
 import { SeriesStatusActions } from "@/components/series/SeriesStatusActions";
+import { SeriesTranslateAction } from "@/components/series/SeriesTranslateAction";
 import { Badge } from "@/components/ui/Badge";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { ApiError, errorMessage, mediaUrl } from "@/lib/api";
@@ -126,6 +127,18 @@ export default async function SeriesPage({ params }: { params: PageParams }) {
               <span className="font-mono text-[0.52rem] uppercase tracking-[0.15em] text-faint">
                 {series.format}
               </span>
+              <span className="h-3 w-px bg-white/10" />
+              <span className="font-mono text-[0.52rem] uppercase tracking-[0.15em] text-faint">
+                {series.language === "fr" ? "Français" : "English"}
+              </span>
+              {series.translated_from ? (
+                <Link
+                  href={`/series/${series.translated_from}`}
+                  className="font-mono text-[0.52rem] uppercase tracking-[0.15em] text-amber/70 underline-offset-2 hover:underline"
+                >
+                  Translated · see original
+                </Link>
+              ) : null}
             </div>
             <h1 className="display mt-3 max-w-3xl text-[2.5rem] leading-[0.95] text-cream sm:text-[3.8rem]">
               {series.title}
@@ -172,6 +185,7 @@ export default async function SeriesPage({ params }: { params: PageParams }) {
                   <ArrowRight className="size-3" />
                 </Link>
               ) : null}
+              <SeriesTranslateAction series={series} />
               <SeriesStatusActions series={series} />
             </div>
           </div>

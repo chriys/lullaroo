@@ -191,6 +191,8 @@ def series_card(
         "title": bible.get("title") or "Untitled series",
         "logline": bible.get("logline") or "",
         "language": bible.get("language") or "en",
+        "narrator_voices": bible.get("narrator_voices") or {},
+        "translated_from": bible.get("translated_from") or "",
         "premise": bible.get("premise") or "",
         "genre": bible.get("genre") or "",
         "tone": bible.get("tone") or "",

@@ -20,7 +20,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from agents import concept_strategist, pronunciation_scout
+from agents import concept_strategist, pronunciation_scout, series_translator
 from agents.base import AgentContext
 from api.auth import can_access, current_user, optional_user, owner_filter, require_user
 from api.genres import LAST_REVIEWED, get_genre, public_genres
@@ -38,16 +38,21 @@ from api.schemas import (
     RerunEpisodeRequest,
     ResumeRequest,
     RollbackCharactersRequest,
+    TranslateSeriesRequest,
     UpdateSeriesRequest,
+    VoicePreviewRequest,
 )
 from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
 from core.keys import UserKeys
-from core.language import language_scope, public_languages
+from core.language import language, language_scope, public_languages
+from core.llm import LLMError
 from core.provider_errors import explain
 from core.utils import now_iso, slugify
 from core.voices import (
     is_valid_voice,
+    normalize_provider,
     provider_label,
+    provider_model,
     provider_voice_ids,
     public_tts_config,
 )
@@ -61,6 +66,7 @@ from memory.models import (
 )
 from memory.store import DEFAULT_SERIES_ID, PronunciationLocked
 from tools.tts import TTSRequestError, tts_provider_name
+from tools.voice_samples import sample_path, sample_text
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
@@ -355,6 +361,11 @@ async def create_series(request: Request, body: CreateSeriesRequest) -> dict[str
     concept = body.concept
     bible = concept_strategist.concept_to_bible(concept)
     characters = concept_strategist.concept_to_characters(concept)
+    if body.narrator_voice and body.narrator_voice.strip():
+        provider = _series_provider(request, body.tts_provider)
+        bible.narrator_voices = {
+            provider: _narrator_cast(provider, body.narrator_voice)["NARRATOR"]
+        }
     record = await runtime.store.create_series(
         bible=bible, characters=characters, owner_id=current_user(request)["id"]
     )
@@ -395,12 +406,66 @@ async def update_series(
         "release_cadence": body.release_cadence,
         "language": body.language,
     }
-    patch = {key: value.strip() for key, value in fields.items() if value is not None}
+    patch: dict[str, Any] = {
+        key: value.strip() for key, value in fields.items() if value is not None
+    }
+    if body.narrator_voice is not None:
+        provider = _series_provider(request, body.tts_provider)
+        voices = dict(bible.narrator_voices)
+        if body.narrator_voice.strip():
+            voices[provider] = _narrator_cast(provider, body.narrator_voice)["NARRATOR"]
+        else:
+            voices.pop(provider, None)
+        patch["narrator_voices"] = voices
     if patch:
         bible = bible.model_copy(update=patch)
         await runtime.store.save_series_bible(record["id"], bible)
         record = await runtime.store.get_series(record["id"]) or record
     return {"series": await _series_card(request, record)}
+
+
+@router.post("/series/{series_id}/translate", status_code=201)
+async def translate_series(
+    request: Request, series_id: str, body: TranslateSeriesRequest
+) -> dict[str, Any]:
+    """A new series: this one's bible and characters in another language.
+
+    The original and its episodes are untouched. Episodes made in the copy
+    are written and voiced in the new language.
+    """
+    record = await _require_series(request, series_id)
+    store = _runtime(request).store
+    bible = await store.get_series_bible(record["id"])
+    target = language(body.language)
+    if bible.language == target.id:
+        raise HTTPException(status_code=400, detail=f"This series is already in {target.label}.")
+    characters = await store.get_character_bible(record["id"])
+    keys = await _user_keys(request, tts=False)
+    async with _keyed_runtime(request, keys) as runtime:
+        if runtime.settings.is_demo:
+            raise HTTPException(
+                status_code=400,
+                detail="Translating needs a writing model. Add an LLM key in Settings.",
+            )
+        try:
+            new_bible, new_characters = await series_translator.run(
+                AgentContext(settings=runtime.settings, llm=runtime.llm),
+                bible=bible,
+                characters=characters,
+                target=target.id,
+            )
+        except LLMError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="The writing model could not finish the translation. Try again.",
+            ) from exc
+    new_bible.translated_from = record["id"]
+    new_bible.updated_at = ""
+    new_characters.updated_at = ""
+    created = await store.create_series(
+        bible=new_bible, characters=new_characters, owner_id=current_user(request)["id"]
+    )
+    return {"series": await _series_card(request, created)}
 
 
 @router.get("/series/{series_id}/episodes")
@@ -484,6 +549,11 @@ def _narrator_cast(provider: str, narrator_voice: str | None) -> dict[str, str]:
     return {"NARRATOR": voice}
 
 
+def _series_provider(request: Request, requested: str | None) -> str:
+    settings = _runtime(request).settings
+    return normalize_provider(requested or settings.resolved_tts_provider)
+
+
 @router.post("/episodes", status_code=202)
 async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[str, Any]:
     keys = await _user_keys(request)
@@ -493,6 +563,12 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
     series_id = series_record["id"]
     provider = body.tts_provider or settings.resolved_tts_provider
     voice_cast = _narrator_cast(provider, body.narrator_voice)
+    if not voice_cast:
+        series_voice = (
+            await _runtime(request).store.get_series_bible(series_id)
+        ).narrator_voices.get(provider)
+        if is_valid_voice(provider, series_voice):
+            voice_cast = {"NARRATOR": str(series_voice)}
     brief = EpisodeBrief(
         formula=body.formula.strip(),
         goal=body.goal.strip(),
@@ -937,23 +1013,70 @@ async def _speak_preview(
         )
         audio = out_path.read_bytes()
     except TTSRequestError as exc:
-        problem = explain(
-            exc.status,
-            str(exc),
-            provider=tts_provider_name(provider),
-            role="narration",
-            then="try the preview again",
-        )
-        message = str(problem) if problem else f"Preview failed: {exc}"
-        message = keys.redact(message) if keys else message
-        status = {"credit": 402, "limit": 429, "key": 401, "busy": 503}[problem.kind] if problem else 502
-        raise HTTPException(status_code=status, detail=message) from exc
+        raise _preview_failed(exc, provider, keys) from exc
     finally:
         out_path.unlink(missing_ok=True)
     return Response(
         content=audio,
         media_type="audio/mpeg",
         headers={"X-Spoken-Text": quote(spoken), "Cache-Control": "no-store"},
+    )
+
+
+def _preview_failed(exc: TTSRequestError, provider: str, keys: UserKeys | None) -> HTTPException:
+    problem = explain(
+        exc.status,
+        str(exc),
+        provider=tts_provider_name(provider),
+        role="narration",
+        then="try the preview again",
+    )
+    message = str(problem) if problem else f"Preview failed: {exc}"
+    message = keys.redact(message) if keys else message
+    status = {"credit": 402, "limit": 429, "key": 401, "busy": 503}[problem.kind] if problem else 502
+    return HTTPException(status_code=status, detail=message)
+
+
+# ------------------------------------------------------------ voice samples
+@router.post("/voices/preview")
+async def preview_voice(request: Request, body: VoicePreviewRequest) -> Response:
+    """Hear a narrator voice. Each sample is spoken once, then served from disk for free."""
+    settings = _runtime(request).settings
+    provider = normalize_provider(body.tts_provider or settings.resolved_tts_provider)
+    voice = _narrator_cast(provider, body.voice)["NARRATOR"]
+    text = sample_text(body.language, body.text)
+    path = sample_path(
+        settings.resolved_data_dir,
+        provider=provider,
+        model=provider_model(provider, settings),
+        voice=voice,
+        language=body.language,
+        text=text,
+    )
+    if not path.exists():
+        keys = await _user_keys(request, llm=False)
+        partial = path.with_name(f"{path.stem}.{uuid4().hex}.part")
+        try:
+            async with _keyed_runtime(request, keys) as runtime:
+                await runtime.tts.preview(
+                    text=text,
+                    out_path=partial,
+                    provider=provider,
+                    voice=voice,
+                    language=body.language,
+                )
+            partial.replace(path)  # atomic: a half-written sample is never served
+        except TTSRequestError as exc:
+            raise _preview_failed(exc, provider, keys) from exc
+        finally:
+            partial.unlink(missing_ok=True)
+        cache = "miss"
+    else:
+        cache = "hit"
+    return Response(
+        content=path.read_bytes(),
+        media_type="audio/mpeg",
+        headers={"X-Preview-Cache": cache, "Cache-Control": "private, max-age=86400"},
     )
 
 

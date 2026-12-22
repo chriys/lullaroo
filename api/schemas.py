@@ -58,6 +58,10 @@ class ConceptIdeasRequest(BaseModel):
 
 class CreateSeriesRequest(BaseModel):
     concept: SeriesConcept
+    tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None
+    narrator_voice: str | None = Field(
+        default=None, max_length=120, description="The series narrator, heard in every episode."
+    )
 
 
 class UpdateSeriesRequest(BaseModel):
@@ -68,6 +72,23 @@ class UpdateSeriesRequest(BaseModel):
     platform: str | None = Field(default=None, max_length=120)
     release_cadence: str | None = Field(default=None, max_length=80)
     language: Literal["en", "fr"] | None = None
+    tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None
+    narrator_voice: str | None = Field(
+        default=None, max_length=120, description="Empty string clears the series voice."
+    )
+
+
+class VoicePreviewRequest(BaseModel):
+    voice: str = Field(min_length=1, max_length=120)
+    tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None
+    language: Literal["en", "fr"] = "en"
+    text: str | None = Field(
+        default=None, max_length=240, description="Line to read; defaults to a short sample."
+    )
+
+
+class TranslateSeriesRequest(BaseModel):
+    language: Literal["en", "fr"]
 
 
 class PronunciationRequest(BaseModel):

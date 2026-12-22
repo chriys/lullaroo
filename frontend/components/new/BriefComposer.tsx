@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { KeysNotice } from "@/components/settings/KeysNotice";
+import { VoicePicker } from "@/components/voices/VoicePicker";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorPanel } from "@/components/ui/ErrorPanel";
 import { useToast } from "@/components/ui/Toast";
@@ -107,15 +108,24 @@ export function BriefComposer({
     setThreads([]);
   }
 
-  function resetVoice(next: StudioConfig, providerId: TTSProviderId) {
+  function resetVoice(
+    next: StudioConfig,
+    providerId: TTSProviderId,
+    series?: SeriesCard | null,
+  ) {
     const active = providerFor(next, providerId);
-    if (active) setNarratorVoice(defaultNarrator(active));
+    if (!active) return;
+    // The series' own narrator first, so every episode sounds like the show.
+    const saved = series?.narrator_voices?.[providerId];
+    setNarratorVoice(
+      saved && active.voices.some((voice) => voice.id === saved) ? saved : defaultNarrator(active),
+    );
   }
 
-  function resetSound(next: StudioConfig) {
+  function resetSound(next: StudioConfig, series?: SeriesCard | null) {
     const providerId = next.tts?.default_provider ?? "elevenlabs";
     setProvider(providerId);
-    resetVoice(next, providerId);
+    resetVoice(next, providerId, series);
     setNarrationStyle(next.tts?.default_narration_style ?? "documentary");
   }
 
@@ -142,7 +152,7 @@ export function BriefComposer({
         }
         setLength(next.lengths.includes(15) ? 15 : next.lengths[0] ?? 15);
       }
-      resetSound(next);
+      resetSound(next, preferred);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -183,11 +193,12 @@ export function BriefComposer({
   function chooseSeries(series: SeriesCard) {
     if (!config) return;
     applySeries(series, config);
+    resetVoice(config, provider, series);
   }
 
   function chooseProvider(next: TTSProviderId) {
     setProvider(next);
-    if (config) resetVoice(config, next);
+    if (config) resetVoice(config, next, selectedSeries);
   }
 
   function choosePreset(preset: Formula) {
@@ -726,17 +737,23 @@ export function BriefComposer({
               </p>
             ) : null}
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {activeProvider ? (
-                <VoiceSelect
-                  label="Narrator"
-                  hint="Performs every role; register shifts per character."
+            {activeProvider ? (
+              <div className="mt-5">
+                <p className="label">Narrator</p>
+                <p className="-mt-0.5 mb-2 text-[0.62rem] text-faint">
+                  Performs every role; register shifts per character.
+                  {selectedSeries?.narrator_voices?.[provider] === narratorVoice
+                    ? " This is the series voice."
+                    : ""}
+                </p>
+                <VoicePicker
+                  provider={activeProvider}
                   value={narratorVoice}
-                  voices={activeProvider.voices}
                   onChange={setNarratorVoice}
+                  language={selectedSeries?.language ?? "en"}
                 />
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
             {narrationStyles.length ? (
               <div className="mt-5">
@@ -939,41 +956,6 @@ function StepHeader({
         <p className="mt-1.5 text-[0.72rem] text-muted">{hint}</p>
       </div>
     </div>
-  );
-}
-
-function VoiceSelect({
-  label,
-  hint,
-  value,
-  voices,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  value: string;
-  voices: TTSProviderConfig["voices"];
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="block">
-      <span className="label">{label}</span>
-      <select
-        className="field"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {value && !voices.some((voice) => voice.id === value) ? (
-          <option value={value}>{value}</option>
-        ) : null}
-        {voices.map((voice) => (
-          <option key={voice.id} value={voice.id}>
-            {voice.label}
-          </option>
-        ))}
-      </select>
-      <span className="mt-1 block text-[0.62rem] text-faint">{hint}</span>
-    </label>
   );
 }
 
