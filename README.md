@@ -100,6 +100,15 @@ place, so names, ids, scores and settings cannot change. Image prompts stay in
 English, which image models read best. The series voice comes along, and new
 episodes in the copy are written and voiced in the new language.
 
+**Immersive audio novel.** Episodes are told like a novel read aloud: the narrator carries
+60-70% of the words or more and describes gestures, looks and the emotional atmosphere all
+along, so the scene can be seen without images (`agents/storytelling.py`). The narrator's
+share and the length are measured: a draft under 50% narration or 85% of the target length
+gets one deepening pass, the retention pass may not strip or shorten the narration, and the
+critic scores with the measured share. The brief (*How it is told*) can switch an episode
+back to *Audio cinema*, led by dialogue and sound. The target length is the
+same in both.
+
 **Tell your own story.** *New series → Tell my own story* takes something you lived or
 imagined (up to 12,000 characters) and an episode count, from a single episode up. The
 Story Keeper (`agents/own_story.py`) splits it into parts and lists its people and facts

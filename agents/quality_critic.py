@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agents.base import AgentContext, brief_block, series_block, system_for
 from agents.demo import demo_critic
+from agents.storytelling import TARGET_SHARE, immersive, narrator_share
 from memory.models import CriticReport, EpisodeBrief, Outline, SeriesBible
 
 ROLE = "Quality Critic"
@@ -24,6 +25,16 @@ async def run(
     if ctx.demo:
         return demo_critic(script, brief.target_words)
 
+    style = ""
+    if immersive(brief):
+        style = f"""
+STORYTELLING
+This is an immersive audio novel: the narrator should speak {TARGET_SHARE} of the words and
+keep gestures, looks and emotional atmosphere in view all along. Measured here:
+{narrator_share(script):.0%}. Judge whether the listener can see every scene without an image. Do not
+mark down rich narration as slow; do mark down captions, clichés, repeated images, emotions
+that are named instead of shown, and long exchanges of dialogue with nothing to see.
+"""
     user = f"""SERIES BIBLE (tone and canon)
 {series_block(series)}
 
@@ -35,7 +46,7 @@ APPROVED OUTLINE
 
 POLISHED SCRIPT
 {script}
-
+{style}
 TASK
 Score the script 0–10 on pacing, tension, dialogue, emotional payoff, continuity and
 cliffhanger. Overall is your professional judgement of the finished listening experience.

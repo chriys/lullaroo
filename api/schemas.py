@@ -41,6 +41,9 @@ class CreateEpisodeRequest(BaseModel):
     announce_speakers: bool = Field(
         default=True, description="The narrator says a character's name before they speak."
     )
+    storytelling: Literal["immersive", "cinema"] = Field(
+        default="immersive", description="An audio novel led by the narrator, or audio cinema."
+    )
     also_languages: list[Literal["en", "fr"]] = Field(
         default_factory=list,
         max_length=2,

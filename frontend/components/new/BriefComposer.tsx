@@ -29,10 +29,24 @@ import {
   type NarrationStyleId,
   type SeriesCard,
   type SeriesLanguage,
+  type StorytellingId,
   type StudioConfig,
   type TTSProviderConfig,
   type TTSProviderId,
 } from "@/lib/types";
+
+const STORYTELLING: { id: StorytellingId; label: string; hint: string }[] = [
+  {
+    id: "immersive",
+    label: "Immersive audio novel",
+    hint: "The narrator describes every gesture, look and mood, so you see the scene with your eyes closed.",
+  },
+  {
+    id: "cinema",
+    label: "Audio cinema",
+    hint: "Dialogue and sound lead. The narrator only sets the scene.",
+  },
+];
 
 function providerFor(
   config: StudioConfig,
@@ -74,6 +88,7 @@ export function BriefComposer({
   const [narratorVoice, setNarratorVoice] = useState("");
   const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>("documentary");
   const [announceSpeakers, setAnnounceSpeakers] = useState(true);
+  const [storytelling, setStorytelling] = useState<StorytellingId>("immersive");
   const [alsoLanguages, setAlsoLanguages] = useState<SeriesLanguage[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
@@ -247,6 +262,7 @@ export function BriefComposer({
         narrator_voice: narratorVoice || null,
         narration_style: narrationStyle,
         announce_speakers: announceSpeakers,
+        storytelling,
         also_languages: alsoLanguages.filter((id) => id !== (selectedSeries?.language ?? "en")),
       });
       toast({
@@ -538,6 +554,31 @@ export function BriefComposer({
                 <p className="mt-2 text-[0.64rem] text-faint">
                   The plotter may overrule this, gently.
                 </p>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <span className="label">How it is told</span>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {STORYTELLING.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={item.id === storytelling}
+                    onClick={() => setStorytelling(item.id)}
+                    className={cn(
+                      "rounded-xl border p-4 text-left transition",
+                      item.id === storytelling
+                        ? "border-amber/40 bg-amber/[0.07]"
+                        : "border-white/[0.07] bg-white/[0.015] hover:border-white/15",
+                    )}
+                  >
+                    <span className="block text-[0.84rem] text-cream">{item.label}</span>
+                    <span className="mt-1 block text-[0.68rem] leading-relaxed text-muted">
+                      {item.hint}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
 

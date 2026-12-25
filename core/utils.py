@@ -22,7 +22,8 @@ def slugify(value: str, fallback: str = "episode") -> str:
 
 
 def word_count(text: str) -> int:
-    return len(re.findall(r"[A-Za-z0-9']+", text))
+    # Letters of any language: "élève" is one word, and so are "don't" and "l’été".
+    return len(re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text))
 
 
 def truncate(text: str, limit: int) -> str:

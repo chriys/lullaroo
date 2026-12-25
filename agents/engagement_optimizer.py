@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agents.base import AgentContext, brief_block, system_for
 from agents.demo import demo_polished
+from agents.storytelling import TARGET_SHARE, immersive, narrator_share, too_thin
 from core.logging import get_logger
 from core.utils import word_count
 from memory.models import ContinuityReport, EpisodeBrief, Outline
@@ -30,6 +31,17 @@ async def run(
         f"- [{issue.severity}] {issue.where}: {issue.issue} → {issue.fix}"
         for issue in continuity.issues
     ) or "No continuity issues reported."
+    novel = immersive(brief)
+    # In an immersive episode the narration is the first thing a "tightening" removes.
+    floor = 0.88 if novel else 0.72
+    narration_rule = (
+        f"""- This is an immersive audio novel: the narrator speaks {TARGET_SHARE} of the words.
+  Descriptions of gestures, looks, places and emotional atmosphere are the experience, not
+  filler. Sharpen them, replace vague ones with precise ones; never thin them out.
+- Do not add scenes or characters, nor narration that explains what a line meant."""
+        if novel
+        else "- Do not add scenes, characters, or narration that explains the subtext."
+    )
     user = f"""EPISODE BRIEF
 {brief_block(brief)}
 
@@ -54,7 +66,7 @@ Return the complete revised script. No commentary, no markdown fences, no change
 - Make the cliffhanger inevitable in retrospect and unbearable in the moment.
 - Preserve every plot event, character, canonical detail and the script format.
 - Keep the spoken length within 8% of the draft.
-- Do not add scenes, characters, or narration that explains the subtext.
+{narration_rule}
 Start with the # title line."""
     revised = await ctx.llm.generate_text(
         node="engagement_optimizer",
@@ -67,7 +79,7 @@ Start with the # title line."""
     if cleaned.startswith("```"):
         cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else cleaned
         cleaned = cleaned.rsplit("```", 1)[0].strip()
-    if word_count(cleaned) < word_count(script) * 0.72:
+    if word_count(cleaned) < word_count(script) * floor:
         logger.warning(
             "optimizer returned a suspiciously short script (%d vs %d words); using a retry",
             word_count(cleaned),
@@ -86,9 +98,20 @@ Start with the # title line."""
         if retry_clean.startswith("```"):
             retry_clean = retry_clean.split("\n", 1)[1] if "\n" in retry_clean else retry_clean
             retry_clean = retry_clean.rsplit("```", 1)[0].strip()
-        if word_count(retry_clean) >= word_count(script) * 0.72:
+        if word_count(retry_clean) >= word_count(script) * floor:
             cleaned = retry_clean
         else:
-            logger.warning("optimizer retry also too short; keeping original script")
-            return script
+            # A somewhat shorter script with its continuity repaired beats a broken one.
+            best = max(cleaned, retry_clean, key=word_count)
+            if not continuity.issues or word_count(best) < word_count(script) * 0.72:
+                logger.warning("optimizer retry also too short; keeping original script")
+                return script
+            cleaned = best
+    if too_thin(brief, cleaned) and not too_thin(brief, script):
+        logger.warning(
+            "optimizer cut the narration (%.0f%% to %.0f%%); keeping the writer's script",
+            narrator_share(script) * 100,
+            narrator_share(cleaned) * 100,
+        )
+        return script
     return cleaned.rstrip() + "\n"
