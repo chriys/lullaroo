@@ -10,6 +10,7 @@ import type {
   EpisodeCard,
   EpisodeSummary,
   EpisodeVersions,
+  OwnStoryInput,
   GenreEngine,
   HealthReport,
   ResumeInput,
@@ -234,6 +235,13 @@ export const api = {
       concepts: SeriesConcept[];
       meta: { engine_ids: string[]; last_reviewed: string; disclaimer: string };
     }>("/series/ideas", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /** Prepare a story the director wrote; nothing in it is changed. */
+  shapeOwnStory: (body: OwnStoryInput) =>
+    request<{ concept: SeriesConcept }>("/series/own-story", {
       method: "POST",
       body: JSON.stringify(body),
     }),

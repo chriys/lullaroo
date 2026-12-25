@@ -213,6 +213,23 @@ export function BiblesView({ seriesId }: { seriesId: string }) {
                     placeholder="One sentence that makes the season inevitable."
                   />
                 </div>
+                {data.series.source_story ? (
+                  <div>
+                    <label className="label" htmlFor="series-story">
+                      Your story
+                    </label>
+                    <textarea
+                      id="series-story"
+                      className="field min-h-[200px] resize-y"
+                      value={draft.source_story ?? ""}
+                      maxLength={12000}
+                      onChange={(event) => patch({ source_story: event.target.value })}
+                    />
+                    <p className="mt-1 text-[0.62rem] text-faint">
+                      Every episode follows it: people, events, order and ending.
+                    </p>
+                  </div>
+                ) : null}
                 <div>
                   <label className="label" htmlFor="series-premise">
                     Premise

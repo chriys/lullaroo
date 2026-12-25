@@ -225,6 +225,11 @@ class SeriesBible(BaseModel):
         default_factory=list,
         description="other languages each new episode is also produced in",
     )
+    source_story: str = Field(
+        default="",
+        max_length=12000,
+        description="the director's own story, when the series tells one: it outranks the plot",
+    )
     translated_from: str = Field(
         default="", description="id of the series this one was translated from"
     )
@@ -239,6 +244,7 @@ class ConceptLead(BaseModel):
     want: str = ""
     secret: str = ""
     chemistry: str = Field(description="why these two collide, not just why they are hot")
+    speech: str = Field(default="", description="how they speak: rhythm, vocabulary")
 
 
 class ConceptScores(BaseModel):
@@ -275,19 +281,65 @@ class SeriesConcept(BaseModel):
     episode_loop: str = Field(description="the repeatable engine of each episode")
     cliffhanger_style: str = ""
     tropes: list[str] = Field(default_factory=list)
-    season_arc: list[str] = Field(min_length=4)
-    world_rules: list[str] = Field(min_length=3)
+    season_arc: list[str] = Field(min_length=1)
+    world_rules: list[str] = Field(default_factory=list)
     motifs: list[str] = Field(default_factory=list)
-    leads: list[ConceptLead] = Field(min_length=2, max_length=4)
+    leads: list[ConceptLead] = Field(min_length=1, max_length=8)
     visual_signature: str = ""
     voice_signature: str = ""
     why_now: str = Field(default="", description="the audience tension this makes feel current")
     content_notes: str = ""
+    scores: ConceptScores | None = None
+    source_story: str = Field(default="", max_length=12000)
+
+
+class EngineConcept(SeriesConcept):
+    """A concept invented from a genre engine, held to a full season's needs."""
+
+    season_arc: list[str] = Field(min_length=4)
+    world_rules: list[str] = Field(min_length=3)
+    leads: list[ConceptLead] = Field(min_length=2, max_length=4)
     scores: ConceptScores
 
 
+class StoryPerson(BaseModel):
+    name: str = Field(description="the name used in the story; a short label if it has none")
+    role: str = Field(description="their place in the story, e.g. narrator, sister, neighbour")
+    age: str = Field(default="", description="as told; empty when the story does not say")
+    portrait: str = Field(description="who they are, only from what the story tells")
+    want: str = Field(default="", description="what they want, as told or plainly implied")
+    speech: str = Field(default="", description="how they speak: rhythm, vocabulary")
+    bond: str = Field(default="", description="what ties them to the others")
+
+
+class StoryPlan(BaseModel):
+    """The director's own story, prepared for production without changing it."""
+
+    title: str
+    logline: str = Field(description="one sentence that says what the story is about")
+    premise: str = Field(description="the situation, in 2-4 sentences, as the story tells it")
+    genre: str
+    tone: str
+    rating: str = "PG-13"
+    season_question: str = Field(description="the question that carries the listener to the end")
+    episodes: list[str] = Field(
+        min_length=1, description="one entry per episode: the part of the story it tells"
+    )
+    facts: list[str] = Field(
+        default_factory=list, description="facts of the story no episode may contradict"
+    )
+    motifs: list[str] = Field(default_factory=list)
+    people: list[StoryPerson] = Field(min_length=1, max_length=8)
+    visual_signature: str = ""
+    voice_signature: str = ""
+    content_notes: str = ""
+    heat: int = Field(default=1, ge=0, le=5)
+    tension: int = Field(default=3, ge=0, le=5)
+    humor: int = Field(default=1, ge=0, le=5)
+
+
 class ConceptCandidates(BaseModel):
-    concepts: list[SeriesConcept] = Field(min_length=1, max_length=4)
+    concepts: list[EngineConcept] = Field(min_length=1, max_length=4)
 
 
 class OutlineBeat(BaseModel):

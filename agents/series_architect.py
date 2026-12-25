@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agents.base import AgentContext, brief_block, history_block, system_for
+from agents.base import AgentContext, brief_block, history_block, series_block, system_for
 from agents.demo import demo_series
 from memory.models import EpisodeBrief, SeriesBible
 
@@ -19,7 +19,7 @@ async def run(
         return demo_series(brief, bible, history)
 
     user = f"""CURRENT SERIES BIBLE
-{bible.model_dump_json(indent=2)}
+{series_block(bible)}
 
 EPISODE BRIEF
 {brief_block(brief)}
@@ -40,6 +40,7 @@ Update the series bible for the episode about to be produced.
 - Do not add to the continuity ledger; the production system appends to it after an
   episode ships.
 - World rules must be constraints a writer can violate or honour. No vague vibes.
+- Leave source_story out of your answer.
 - Return the complete updated bible."""
     return await ctx.llm.generate_json(
         node="series_architect",

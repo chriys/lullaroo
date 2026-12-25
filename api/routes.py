@@ -20,7 +20,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from agents import concept_strategist, pronunciation_scout, series_translator
+from agents import concept_strategist, own_story, pronunciation_scout, series_translator
 from agents.base import AgentContext
 from api.auth import can_access, current_user, optional_user, owner_filter, require_user
 from api.genres import LAST_REVIEWED, get_genre, public_genres
@@ -32,6 +32,7 @@ from api.schemas import (
     CreateSeriesRequest,
     EditCharacterRequest,
     EpisodeVersionRequest,
+    OwnStoryRequest,
     PronunciationLockRequest,
     PronunciationPreviewRequest,
     PronunciationRequest,
@@ -369,6 +370,25 @@ async def generate_series_ideas(
             ),
         },
     }
+
+
+@router.post("/series/own-story")
+async def shape_own_story(request: Request, body: OwnStoryRequest) -> dict[str, Any]:
+    """Prepare a story the director wrote, without changing what happens in it."""
+    keys = await _user_keys(request, tts=False)
+    async with _keyed_runtime(request, keys) as runtime, language_scope(body.language):
+        concept = await own_story.run(
+            AgentContext(settings=runtime.settings, llm=runtime.llm),
+            story=body.story.strip(),
+            title=body.title.strip(),
+            audience=body.audience,
+            platform=body.platform,
+            target_length_minutes=body.target_length_minutes,
+            season_length=body.season_length,
+            notes=body.notes.strip(),
+        )
+    concept.language = body.language
+    return {"concept": concept.model_dump()}
 
 
 @router.post("/series", status_code=201)

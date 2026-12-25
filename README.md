@@ -100,6 +100,14 @@ place, so names, ids, scores and settings cannot change. Image prompts stay in
 English, which image models read best. The series voice comes along, and new
 episodes in the copy are written and voiced in the new language.
 
+**Tell your own story.** *New series → Tell my own story* takes something you lived or
+imagined (up to 12,000 characters) and an episode count, from a single episode up. The
+Story Keeper (`agents/own_story.py`) splits it into parts and lists its people and facts
+without inventing any; you check the result before the greenlight. The text is kept in the
+bible as `source_story` and given to the plotter, writer, continuity checker and critics
+with rules that outrank the usual ones: same people, events, order and ending, no added
+twist. You can correct it later in the series bible.
+
 **One episode, several languages.** A finished episode can exist in English and
 French with the same script. In **Listen & read**, pick the other language: the script
 is translated line by line (scene markers, sound cues, speakers and acting notes stay
@@ -457,6 +465,7 @@ self-hosted.
 | `GET` | `/api/genres` | Curated genre engines + catalog review date |
 | `GET` | `/api/series` | Series shelf with counts, engine and cover |
 | `POST` | `/api/series/ideas` | Generate three concepts from a genre engine |
+| `POST` | `/api/series/own-story` | Prepare a story the director wrote |
 | `POST` | `/api/series` | Greenlight a concept and scaffold both bibles |
 | `GET` | `/api/series/{id}` | Series detail, bibles and metadata |
 | `PATCH` | `/api/series/{id}` | Update title/logline/audience/language/narrator voice or archive/restore |
@@ -487,7 +496,7 @@ A warm, cinematic control room rather than a dashboard:
 
 - **Studio** — featured episode, live production line, series shelf and engine memory.
 - **Series shelf** — every world with status, genre engine, episode/canon/cast counts.
-- **Greenlight wizard** — genre engine → audience/format → three scored concepts →
+- **Greenlight wizard** — your own story, or a genre engine → audience/format → three scored concepts →
   greenlight; scaffolds both bibles.
 - **Brief composer** — choose the series first; formula cards, tone, length, open
   threads and a live brief preview, preloaded from the next season-arc beat.
