@@ -23,13 +23,15 @@ import { api, errorMessage } from "@/lib/api";
 import { syncAccountKeys } from "@/lib/account-keys";
 import { keySources, loadKeys, withUserKeys } from "@/lib/keys";
 import { cn, pluralize } from "@/lib/format";
-import type {
-  Formula,
-  NarrationStyleId,
-  SeriesCard,
-  StudioConfig,
-  TTSProviderConfig,
-  TTSProviderId,
+import {
+  SERIES_LANGUAGES,
+  type Formula,
+  type NarrationStyleId,
+  type SeriesCard,
+  type SeriesLanguage,
+  type StudioConfig,
+  type TTSProviderConfig,
+  type TTSProviderId,
 } from "@/lib/types";
 
 function providerFor(
@@ -72,6 +74,7 @@ export function BriefComposer({
   const [narratorVoice, setNarratorVoice] = useState("");
   const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>("documentary");
   const [announceSpeakers, setAnnounceSpeakers] = useState(true);
+  const [alsoLanguages, setAlsoLanguages] = useState<SeriesLanguage[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -106,6 +109,7 @@ export function BriefComposer({
         : next.lengths[0] ?? 15;
     setLength(preferredLength);
     setThreads([]);
+    setAlsoLanguages(series.also_languages ?? []);
   }
 
   function resetVoice(
@@ -243,6 +247,7 @@ export function BriefComposer({
         narrator_voice: narratorVoice || null,
         narration_style: narrationStyle,
         announce_speakers: announceSpeakers,
+        also_languages: alsoLanguages.filter((id) => id !== (selectedSeries?.language ?? "en")),
       });
       toast({
         title: "Brief accepted.",
@@ -816,6 +821,37 @@ export function BriefComposer({
                 </span>
               </span>
             </label>
+
+            {SERIES_LANGUAGES.filter(
+              (item) => item.id !== (selectedSeries?.language ?? "en"),
+            ).map((item) => (
+              <label
+                key={item.id}
+                className="mt-2.5 flex cursor-pointer items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.015] p-3.5 transition hover:border-white/15"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 accent-[#e9b872]"
+                  checked={alsoLanguages.includes(item.id)}
+                  onChange={(event) =>
+                    setAlsoLanguages((current) =>
+                      event.target.checked
+                        ? [...current, item.id]
+                        : current.filter((id) => id !== item.id),
+                    )
+                  }
+                />
+                <span>
+                  <span className="block text-[0.82rem] text-cream/90">
+                    Also make this episode in {item.label}
+                  </span>
+                  <span className="mt-0.5 block text-[0.66rem] leading-relaxed text-muted">
+                    Once you approve the finished episode, the same script is translated and
+                    recorded in {item.label}. This uses about twice the voice credits.
+                  </span>
+                </span>
+              </label>
+            ))}
 
             <p className="mt-3 text-[0.64rem] leading-relaxed text-faint">
               One voice narrates the whole episode. The voice director shifts pitch, pace and

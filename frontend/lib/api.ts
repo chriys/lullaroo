@@ -9,6 +9,7 @@ import type {
   PronunciationEntry,
   EpisodeCard,
   EpisodeSummary,
+  EpisodeVersions,
   GenreEngine,
   HealthReport,
   ResumeInput,
@@ -264,6 +265,15 @@ export const api = {
     request<{ id: string; status: string; stream: string }>("/episodes", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  episodeVersions: (id: string) => request<EpisodeVersions>(`/episodes/${id}/versions`),
+
+  /** Translate and voice this episode's script in another language. */
+  createEpisodeVersion: (id: string, language: SeriesLanguage) =>
+    request<{ ok: boolean }>(`/episodes/${id}/versions`, {
+      method: "POST",
+      body: JSON.stringify({ language }),
     }),
 
   resume: (id: string, body: ResumeInput) =>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.script_format import UPPER, one_line_speeches
 from core.voices import (
     default_narrator_voice,
     provider_spec,
@@ -24,8 +25,7 @@ NARRATOR_NAMES = {
     "NARRATRICE",
     "VOIX OFF",
 }
-_UPPER = "A-ZÀ-ÖØ-Þ"
-SPEAKER_RE = re.compile(rf"^([{_UPPER}][{_UPPER}0-9 .'\-]{{1,34}}):\s*(.+)$")
+SPEAKER_RE = re.compile(rf"^([{UPPER}][{UPPER}0-9 .'\-]{{1,34}}):\s*(.+)$")
 _PARENTHETICAL = re.compile(r"\(([^()]{0,200})\)")
 
 
@@ -209,7 +209,7 @@ def parse_script_lines(script: str) -> list[ScriptLine]:
     lines: list[ScriptLine] = []
     pending_hint = ""
     scene_break = False
-    for raw in script.splitlines():
+    for raw in one_line_speeches(script).splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or set(line) <= {"-", "*", "_", "="}:
             continue

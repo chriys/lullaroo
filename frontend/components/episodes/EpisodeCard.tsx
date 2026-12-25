@@ -77,6 +77,9 @@ export function EpisodeCard({ episode }: { episode: EpisodeCardType }) {
             ) : (
               <span>{episode.stage || "In the room"}</span>
             )}
+            {episode.also_in?.length ? (
+              <span className="text-amber/80">also in {episode.also_in.join(", ")}</span>
+            ) : null}
           </span>
           <span className="font-mono text-[0.52rem] uppercase tracking-[0.14em] text-faint/70">
             {episode.episode_number

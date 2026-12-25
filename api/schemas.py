@@ -41,6 +41,11 @@ class CreateEpisodeRequest(BaseModel):
     announce_speakers: bool = Field(
         default=True, description="The narrator says a character's name before they speak."
     )
+    also_languages: list[Literal["en", "fr"]] = Field(
+        default_factory=list,
+        max_length=2,
+        description="Also produce the same script in these languages once it ships.",
+    )
 
 
 class ConceptIdeasRequest(BaseModel):
@@ -85,6 +90,10 @@ class VoicePreviewRequest(BaseModel):
     text: str | None = Field(
         default=None, max_length=240, description="Line to read; defaults to a short sample."
     )
+
+
+class EpisodeVersionRequest(BaseModel):
+    language: Literal["en", "fr"]
 
 
 class TranslateSeriesRequest(BaseModel):

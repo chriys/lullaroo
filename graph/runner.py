@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langgraph.types import Command
@@ -32,11 +32,15 @@ class RunManager:
         graph: Any,
         runtime: Runtime,
         graph_factory: Callable[[Runtime], Any] | None = None,
+        on_completed: Callable[[str, dict[str, Any], UserKeys | None], Awaitable[None]]
+        | None = None,
     ) -> None:
         self.graph = graph
         self.runtime = runtime
         # Builds a graph bound to a per-run runtime (the user's own keys).
         self.graph_factory = graph_factory
+        # Called once an episode ships (language versions asked for in the brief).
+        self.on_completed = on_completed
         self._tasks: dict[str, asyncio.Task] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._log_counts: dict[str, int] = {}
@@ -161,7 +165,9 @@ class RunManager:
                         graph_input, config, stream_mode="values"
                     ):
                         await self._persist(episode_id, values, redact)
-                    await self._settle(episode_id, runtime)
+                    values = await self._settle(episode_id, runtime)
+                    if self.on_completed and values.get("status") == "completed":
+                        await self._announce_completed(episode_id, values, keys)
                 except asyncio.CancelledError:
                     # The cancel endpoint has already written the terminal state;
                     # on server shutdown we leave the row as running so the next
@@ -267,7 +273,18 @@ class RunManager:
             await self.runtime.store.add_events(episode_id, fresh)
         self._log_counts[episode_id] = max(stored, len(logs))
 
-    async def _settle(self, episode_id: str, runtime: Runtime | None = None) -> None:
+    async def _announce_completed(
+        self, episode_id: str, values: dict[str, Any], keys: UserKeys | None
+    ) -> None:
+        try:
+            assert self.on_completed is not None
+            await self.on_completed(episode_id, values, keys)
+        except Exception:  # noqa: BLE001 - the episode itself has shipped
+            logger.exception("follow-up failed episode=%s", episode_id)
+
+    async def _settle(
+        self, episode_id: str, runtime: Runtime | None = None
+    ) -> dict[str, Any]:
         snapshot = await self.graph.aget_state(self.config(episode_id))
         values = dict(snapshot.values or {})
         interrupts = list(snapshot.interrupts or [])
@@ -295,6 +312,7 @@ class RunManager:
             )
             logger.info("episode=%s settled status=%s", episode_id, status)
         await self._store_usage(episode_id, runtime)
+        return values if not interrupts and not snapshot.next else {}
 
     async def _store_usage(self, episode_id: str, runtime: Runtime | None = None) -> None:
         usage: dict[str, Any] = dict((runtime or self.runtime).llm.usage_for(episode_id))

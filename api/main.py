@@ -27,6 +27,7 @@ from core.provider_errors import ProviderError
 from graph.build import build_graph
 from graph.runner import RunManager
 from graph.runtime import Runtime
+from graph.versions import VersionManager
 from memory.bootstrap import ensure_admin
 from memory.store import MemoryStore
 from tools.artifacts import ArtifactStore
@@ -62,11 +63,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     saver_cm = AsyncSqliteSaver.from_conn_string(str(settings.checkpoint_path))
     saver = await saver_cm.__aenter__()
     graph = build_graph(runtime, checkpointer=saver)
+    versions = VersionManager(graph, runtime)
     manager = RunManager(
         graph,
         runtime,
         graph_factory=lambda keyed: build_graph(keyed, checkpointer=saver),
+        on_completed=versions.start_requested,
     )
+    await store.mark_stale_versions_failed()
 
     interrupted = await store.mark_stale_runs_interrupted()
     if interrupted:
@@ -76,6 +80,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runtime = runtime
     app.state.graph = graph
     app.state.manager = manager
+    app.state.versions = versions
 
     logger.info(
         "Lullaroo ready · key_mode=%s provider=%s model=%s demo=%s tts=%s images=%s",
@@ -91,6 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         logger.info("Shutting down Lullaroo")
         await manager.shutdown()
+        await versions.shutdown()
         await runtime.aclose()
         try:
             await saver_cm.__aexit__(None, None, None)
