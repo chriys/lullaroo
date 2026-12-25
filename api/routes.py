@@ -623,6 +623,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         voice_cast=voice_cast,
         narration_style=body.narration_style,
         announce_speakers=body.announce_speakers,
+        storytelling=body.storytelling,
         also_languages=[code for code in dict.fromkeys(body.also_languages) if code != written_in],
     )
     return await _launch_episode(request, series_id=series_id, brief=brief, keys=keys)

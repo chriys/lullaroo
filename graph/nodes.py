@@ -27,6 +27,7 @@ from agents import (
     style_voice_adapter,
 )
 from agents.base import AgentContext
+from agents.storytelling import narrator_share
 from agents.tts_utils import cast_voice_map
 from core.logging import get_logger
 from core.utils import now_iso, word_count
@@ -425,7 +426,7 @@ async def writer(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
     rt.artifacts.write_text(_episode_id(state), "script.md", script)
     message = (
         f"Draft {iteration} complete · {words} words "
-        f"(target {brief.target_words}) · {len(script.splitlines())} lines"
+        f"(target {brief.target_words}) · narrator {narrator_share(script):.0%}"
     )
     return {
         "script": script,
@@ -488,7 +489,8 @@ async def engagement(state: EpisodeState, rt: Runtime) -> dict[str, Any]:
         "logs": [
             log(
                 "engagement_optimizer",
-                f"Retention pass applied · {word_count(polished)} spoken words",
+                f"Retention pass applied · {word_count(polished)} spoken words · "
+                f"narrator {narrator_share(polished):.0%}",
             )
         ],
     }

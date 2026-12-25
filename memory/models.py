@@ -67,6 +67,13 @@ class EpisodeBrief(BaseModel):
         default=True,
         description="The narrator says a character's name before they speak.",
     )
+    storytelling: Literal["immersive", "cinema"] = Field(
+        default="immersive",
+        description=(
+            "immersive: an audio novel, the narrator describes everything continuously; "
+            "cinema: led by dialogue and sound, with little narration"
+        ),
+    )
     also_languages: list[Literal["en", "fr"]] = Field(
         default_factory=list,
         description="Languages to also produce this same script in once the episode ships.",

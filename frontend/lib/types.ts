@@ -592,6 +592,8 @@ export interface OwnStoryInput {
 
 export type SeriesLanguage = "en" | "fr";
 
+export type StorytellingId = "immersive" | "cinema";
+
 /** The same script of an episode, in another language. */
 export interface EpisodeVersion {
   language: SeriesLanguage;
@@ -706,6 +708,7 @@ export interface CreateEpisodeInput {
   narrator_voice?: string | null;
   narration_style?: NarrationStyleId;
   announce_speakers?: boolean;
+  storytelling?: StorytellingId;
   also_languages?: SeriesLanguage[];
 }
 
