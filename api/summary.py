@@ -12,8 +12,10 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from api.genres import get_genre
+from core.language import language
 from core.logging import get_logger
 from core.voices import (
     narration_style,
@@ -141,8 +143,35 @@ def _fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha1(encoded).hexdigest()[:16]
 
 
+def version_payload(episode_id: str, row: dict[str, Any], source_hash: str) -> dict[str, Any]:
+    """One language version of an episode, as the listening page shows it."""
+    code = row["language"]
+    data = row.get("data") or {}
+    base = f"/api/episodes/{episode_id}/versions/{code}"
+    # The timestamp changes the address when a version is made again.
+    stamp = quote(str(row.get("updated_at") or ""))
+    return {
+        "language": code,
+        "label": language(code).label,
+        "status": row["status"],
+        "error": row.get("error") or "",
+        "title": data.get("title") or "",
+        "logline": data.get("logline") or "",
+        "duration": data.get("duration"),
+        "note": data.get("note") or "",
+        "sfx_count": data.get("sfx_count") or 0,
+        "timeline": _timeline(data.get("segments") or []),
+        "audio_url": f"{base}/audio?v={stamp}" if data.get("audio_path") else None,
+        "script_url": f"{base}/script?v={stamp}" if data.get("source_hash") else None,
+        # The original script was rewritten after this version was made.
+        "outdated": bool(data.get("source_hash")) and data["source_hash"] != source_hash,
+    }
+
+
 def episode_card(
-    row: dict[str, Any], series: dict[str, Any] | None = None
+    row: dict[str, Any],
+    series: dict[str, Any] | None = None,
+    also_in: list[str] | None = None,
 ) -> dict[str, Any]:
     """Lightweight row for the library grid."""
     episode_id = row["id"]
@@ -170,6 +199,7 @@ def episode_card(
         "audio_url": artifact_url(episode_id, "audio") if row.get("audio_path") else None,
         "video_url": artifact_url(episode_id, "video") if row.get("video_path") else None,
         "brief": row.get("brief") or {},
+        "also_in": also_in or [],
     }
 
 
@@ -192,6 +222,7 @@ def series_card(
         "logline": bible.get("logline") or "",
         "language": bible.get("language") or "en",
         "narrator_voices": bible.get("narrator_voices") or {},
+        "also_languages": bible.get("also_languages") or [],
         "translated_from": bible.get("translated_from") or "",
         "premise": bible.get("premise") or "",
         "genre": bible.get("genre") or "",

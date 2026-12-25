@@ -13,7 +13,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -31,6 +31,7 @@ from api.schemas import (
     CreateEpisodeRequest,
     CreateSeriesRequest,
     EditCharacterRequest,
+    EpisodeVersionRequest,
     PronunciationLockRequest,
     PronunciationPreviewRequest,
     PronunciationRequest,
@@ -42,7 +43,14 @@ from api.schemas import (
     UpdateSeriesRequest,
     VoicePreviewRequest,
 )
-from api.summary import artifact_url, build_summary, episode_card, image_url, series_card
+from api.summary import (
+    artifact_url,
+    build_summary,
+    episode_card,
+    image_url,
+    series_card,
+    version_payload,
+)
 from core.keys import UserKeys
 from core.language import language, language_scope, public_languages
 from core.llm import LLMError
@@ -58,6 +66,14 @@ from core.voices import (
 )
 from graph.runner import TERMINAL_STATUSES, RunConflict
 from graph.state import EpisodeState
+from graph.versions import (
+    VersionConflict,
+    VersionManager,
+    episode_language,
+    episode_script,
+    script_hash,
+    version_dir,
+)
 from memory.models import (
     CHARACTER_HISTORY_LIMIT,
     CharacterBible,
@@ -479,8 +495,11 @@ async def list_series_episodes(
     rows = await _runtime(request).store.list_episodes(
         limit=limit, offset=offset, series_id=record["id"]
     )
+    also_in = await _runtime(request).store.ready_languages([row["id"] for row in rows])
     return {
-        "episodes": [episode_card(row, record) for row in rows],
+        "episodes": [
+            episode_card(row, record, also_in.get(row["id"])) for row in rows
+        ],
         "count": len(rows),
     }
 
@@ -531,8 +550,12 @@ async def list_episodes(
     records = {
         record["id"]: record for record in await runtime.store.list_series(owner_id=owner)
     }
+    also_in = await runtime.store.ready_languages([row["id"] for row in rows])
     return {
-        "episodes": [episode_card(row, records.get(row.get("series_id") or "")) for row in rows],
+        "episodes": [
+            episode_card(row, records.get(row.get("series_id") or ""), also_in.get(row["id"]))
+            for row in rows
+        ],
         "count": len(rows),
     }
 
@@ -563,10 +586,10 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
     series_id = series_record["id"]
     provider = body.tts_provider or settings.resolved_tts_provider
     voice_cast = _narrator_cast(provider, body.narrator_voice)
+    series_bible = await _runtime(request).store.get_series_bible(series_id)
+    written_in = series_bible.language
     if not voice_cast:
-        series_voice = (
-            await _runtime(request).store.get_series_bible(series_id)
-        ).narrator_voices.get(provider)
+        series_voice = series_bible.narrator_voices.get(provider)
         if is_valid_voice(provider, series_voice):
             voice_cast = {"NARRATOR": str(series_voice)}
     brief = EpisodeBrief(
@@ -580,6 +603,7 @@ async def create_episode(request: Request, body: CreateEpisodeRequest) -> dict[s
         voice_cast=voice_cast,
         narration_style=body.narration_style,
         announce_speakers=body.announce_speakers,
+        also_languages=[code for code in dict.fromkeys(body.also_languages) if code != written_in],
     )
     return await _launch_episode(request, series_id=series_id, brief=brief, keys=keys)
 
@@ -761,6 +785,73 @@ async def cancel_episode(request: Request, episode_id: str) -> dict[str, Any]:
         return {"ok": True, "status": row["status"]}
     await _manager(request).cancel(episode_id)
     return {"ok": True, "status": "cancelled"}
+
+
+# -------------------------------------------------------- language versions
+def _versions(request: Request) -> VersionManager:
+    return request.app.state.versions
+
+
+@router.get("/episodes/{episode_id}/versions")
+async def list_versions(request: Request, episode_id: str) -> dict[str, Any]:
+    """The languages this episode's script exists in, the original first."""
+    await _require_episode(request, episode_id)
+    values = await _versions(request).values(episode_id)
+    source = script_hash(episode_script(values))
+    rows = await _runtime(request).store.list_episode_versions(episode_id)
+    return {
+        "original": episode_language(values),
+        "versions": [version_payload(episode_id, row, source) for row in rows],
+    }
+
+
+@router.post("/episodes/{episode_id}/versions", status_code=202)
+async def create_version(
+    request: Request, episode_id: str, body: EpisodeVersionRequest
+) -> dict[str, Any]:
+    """Translate and voice this episode's script in another language."""
+    row = await _require_episode(request, episode_id)
+    if row["status"] != "completed":
+        raise HTTPException(
+            status_code=409, detail="Finish and approve the episode first, then add a language."
+        )
+    keys = await _user_keys(request)
+    settings = keys.apply(_runtime(request).settings) if keys else _runtime(request).settings
+    if settings.is_demo:
+        raise HTTPException(
+            status_code=400,
+            detail="Translating needs a writing model. Add an LLM key in Settings.",
+        )
+    try:
+        await _versions(request).start(episode_id, body.language, keys)
+    except VersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "language": body.language}
+
+
+@router.get("/episodes/{episode_id}/versions/{code}/{kind}")
+async def download_version(
+    request: Request,
+    episode_id: str,
+    code: Literal["en", "fr"],
+    kind: Literal["audio", "script"],
+    download: bool = Query(default=False),
+) -> FileResponse:
+    row = await _require_episode(request, episode_id)
+    runtime = _runtime(request)
+    version = await runtime.store.get_episode_version(episode_id, code)
+    data = (version or {}).get("data") or {}
+    relative = data.get("audio_path") if kind == "audio" else f"{version_dir(code)}/script.md"
+    path = runtime.artifacts.resolve(episode_id, relative) if version and relative else None
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="This version is not ready yet")
+    title = slugify(data.get("title") or row.get("title") or episode_id) or episode_id
+    suffix, media_type = (
+        (".mp3", "audio/mpeg") if kind == "audio" else (".md", "text/markdown; charset=utf-8")
+    )
+    return FileResponse(
+        path, media_type=media_type, filename=f"{title}-{code}{suffix}" if download else None
+    )
 
 
 # ---------------------------------------------------------------- artifacts

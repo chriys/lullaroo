@@ -312,6 +312,8 @@ export interface EpisodeCard {
   audio_url: string | null;
   video_url: string | null;
   brief: Partial<EpisodeBrief>;
+  /** Other languages this episode can be heard or read in. */
+  also_in?: SeriesLanguage[];
 }
 
 export interface Formula {
@@ -398,6 +400,7 @@ export interface SeriesBible {
   title: string;
   language?: SeriesLanguage;
   narrator_voices?: Partial<Record<TTSProviderId, string>>;
+  also_languages?: SeriesLanguage[];
   translated_from?: string;
   logline: string;
   premise: string;
@@ -433,6 +436,7 @@ export interface SeriesCard {
   language?: SeriesLanguage;
   /** Narration provider id → the voice chosen for this series. */
   narrator_voices?: Partial<Record<TTSProviderId, string>>;
+  also_languages?: SeriesLanguage[];
   /** Id of the series this one was translated from, if any. */
   translated_from?: string;
   status: "developing" | "active" | "archived";
@@ -574,6 +578,28 @@ export interface ConceptIdeasInput {
 
 export type SeriesLanguage = "en" | "fr";
 
+/** The same script of an episode, in another language. */
+export interface EpisodeVersion {
+  language: SeriesLanguage;
+  label: string;
+  status: "queued" | "translating" | "voicing" | "mixing" | "ready" | "failed";
+  error: string;
+  title: string;
+  logline: string;
+  duration: number | null;
+  note: string;
+  sfx_count: number;
+  timeline: TimelineLine[];
+  audio_url: string | null;
+  script_url: string | null;
+  outdated: boolean;
+}
+
+export interface EpisodeVersions {
+  original: SeriesLanguage;
+  versions: EpisodeVersion[];
+}
+
 export const SERIES_LANGUAGES: { id: SeriesLanguage; label: string }[] = [
   { id: "en", label: "English" },
   { id: "fr", label: "Français" },
@@ -666,6 +692,7 @@ export interface CreateEpisodeInput {
   narrator_voice?: string | null;
   narration_style?: NarrationStyleId;
   announce_speakers?: boolean;
+  also_languages?: SeriesLanguage[];
 }
 
 export interface ResumeInput {

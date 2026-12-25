@@ -116,6 +116,16 @@ CREATE TABLE IF NOT EXISTS events (
     level TEXT NOT NULL DEFAULT 'info',
     message TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS episode_versions (
+    episode_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    error TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (episode_id, language)
+);
 CREATE INDEX IF NOT EXISTS idx_events_episode ON events (episode_id, id);
 CREATE INDEX IF NOT EXISTS idx_episodes_created ON episodes (created_at DESC);
 """
@@ -937,6 +947,80 @@ class MemoryStore(AccountsMixin):
                     data[field] = None
         data["series_id"] = data.get("series_id") or DEFAULT_SERIES_ID
         return data
+
+    # ------------------------------------------------------ language versions
+    async def save_episode_version(
+        self,
+        episode_id: str,
+        language: str,
+        *,
+        status: str | None = None,
+        error: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        """Create the version or update only the fields given."""
+        stamp = now_iso()
+        async with self._lock:
+            await self.conn.execute(
+                "INSERT INTO episode_versions (episode_id, language, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (episode_id, language) DO NOTHING",
+                (episode_id, language, stamp, stamp),
+            )
+            await self.conn.execute(
+                "UPDATE episode_versions SET status = COALESCE(?, status), "
+                "error = COALESCE(?, error), data = COALESCE(?, data), updated_at = ? "
+                "WHERE episode_id = ? AND language = ?",
+                (
+                    status,
+                    error,
+                    _json(data) if data is not None else None,
+                    stamp,
+                    episode_id,
+                    language,
+                ),
+            )
+            await self.conn.commit()
+
+    async def get_episode_version(self, episode_id: str, language: str) -> dict[str, Any] | None:
+        versions = await self.list_episode_versions(episode_id)
+        return next((item for item in versions if item["language"] == language), None)
+
+    async def list_episode_versions(self, episode_id: str) -> list[dict[str, Any]]:
+        rows = await (
+            await self.conn.execute(
+                "SELECT * FROM episode_versions WHERE episode_id = ? ORDER BY language",
+                (episode_id,),
+            )
+        ).fetchall()
+        return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
+
+    async def ready_languages(self, episode_ids: list[str]) -> dict[str, list[str]]:
+        """Episode id → the extra languages it can be heard or read in."""
+        if not episode_ids:
+            return {}
+        marks = ", ".join("?" for _ in episode_ids)
+        rows = await (
+            await self.conn.execute(
+                "SELECT episode_id, language FROM episode_versions "  # noqa: S608 - placeholders
+                f"WHERE status = 'ready' AND episode_id IN ({marks}) ORDER BY language",
+                tuple(episode_ids),
+            )
+        ).fetchall()
+        found: dict[str, list[str]] = {}
+        for row in rows:
+            found.setdefault(row["episode_id"], []).append(row["language"])
+        return found
+
+    async def mark_stale_versions_failed(self) -> int:
+        async with self._lock:
+            cursor = await self.conn.execute(
+                "UPDATE episode_versions SET status = 'failed', updated_at = ?, "
+                "error = 'The studio restarted while this version was being made. Try again.' "
+                "WHERE status NOT IN ('ready', 'failed')",
+                (now_iso(),),
+            )
+            await self.conn.commit()
+            return cursor.rowcount or 0
 
     # ---------------------------------------------------------------- events
     async def add_events(self, episode_id: str, events: list[dict[str, Any]]) -> None:

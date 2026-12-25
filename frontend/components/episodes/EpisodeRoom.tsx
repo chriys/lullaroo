@@ -30,6 +30,7 @@ import {
 import { AudioPlayer } from "./AudioPlayer";
 import { CoverArt } from "./CoverArt";
 import { GatePanel } from "./GatePanel";
+import { LanguageVersions } from "./LanguageVersions";
 import { LogView } from "./LogView";
 import { ManuscriptView } from "./ManuscriptView";
 import { OutlineView } from "./OutlineView";
@@ -307,7 +308,15 @@ export function EpisodeRoom({ initial }: { initial: EpisodeSummary }) {
           <div className="pt-4">
             {tab === "manuscript" ? <ManuscriptView episode={episode} /> : null}
             {tab === "outline" ? <OutlineView episode={episode} /> : null}
-            {tab === "voice" ? <VoiceView episode={episode} /> : null}
+            {tab === "voice" ? (
+              episode.status === "completed" ? (
+                <LanguageVersions episodeId={episode.id}>
+                  <VoiceView episode={episode} />
+                </LanguageVersions>
+              ) : (
+                <VoiceView episode={episode} />
+              )
+            ) : null}
             {tab === "picture" ? <PictureView episode={episode} /> : null}
             {tab === "log" ? <LogView logs={episode.logs} /> : null}
           </div>

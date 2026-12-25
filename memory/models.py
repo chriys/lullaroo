@@ -67,6 +67,10 @@ class EpisodeBrief(BaseModel):
         default=True,
         description="The narrator says a character's name before they speak.",
     )
+    also_languages: list[Literal["en", "fr"]] = Field(
+        default_factory=list,
+        description="Languages to also produce this same script in once the episode ships.",
+    )
     single_narrator: bool = Field(
         default=True,
         description=(
@@ -216,6 +220,10 @@ class SeriesBible(BaseModel):
     narrator_voices: dict[str, str] = Field(
         default_factory=dict,
         description="narration provider id → the voice id chosen for this series",
+    )
+    also_languages: list[Literal["en", "fr"]] = Field(
+        default_factory=list,
+        description="other languages each new episode is also produced in",
     )
     translated_from: str = Field(
         default="", description="id of the series this one was translated from"

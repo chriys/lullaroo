@@ -100,6 +100,17 @@ place, so names, ids, scores and settings cannot change. Image prompts stay in
 English, which image models read best. The series voice comes along, and new
 episodes in the copy are written and voiced in the new language.
 
+**One episode, several languages.** A finished episode can exist in English and
+French with the same script. In **Listen & read**, pick the other language: the script
+is translated line by line (scene markers, sound cues, speakers and acting notes stay
+identical, and a script that comes back incomplete is refused), voiced by the same
+narrator and mixed with the sound effects the episode already has. It can also be
+asked for in the brief (*Also make this episode in …*) or set as the series' default in
+its bible; it then starts when the finished episode is approved. Versions live in
+`episodes/<id>/versions/<lang>/`; a retry reuses the translated script, and a version is
+flagged when the original script changes. The video is not remade per language, and
+pronunciation respellings apply to the original only.
+
 Existing databases migrate in place: the original Salt House bible becomes series
 `#1` and prior episodes are assigned to it automatically.
 
@@ -463,6 +474,8 @@ self-hosted.
 | `POST` | `/api/episodes/{id}/continue` | Resume an interrupted checkpoint |
 | `POST` | `/api/episodes/{id}/cancel` | Stop the run |
 | `GET` | `/api/episodes/{id}/artifacts/{key}` | Script, audio, video, package, … |
+| `GET`/`POST` | `/api/episodes/{id}/versions` | Language versions: list, or make one |
+| `GET` | `/api/episodes/{id}/versions/{lang}/{audio,script}` | A version's audio or script |
 | `GET` | `/api/episodes/{id}/images/{name}` | Generated stills |
 | `GET`/`PUT` | `/api/bibles/…?series_id=` | Legacy aliases, scoped by series |
 

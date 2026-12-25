@@ -362,6 +362,24 @@ export function BiblesView({ seriesId }: { seriesId: string }) {
                     <p className="mt-1 text-[0.62rem] text-faint">
                       Applies to the next episodes: writing and voices.
                     </p>
+                    {SERIES_LANGUAGES.filter(
+                      (item) => item.id !== (draft.language ?? "en"),
+                    ).map((item) => (
+                      <label
+                        key={item.id}
+                        className="mt-2 flex cursor-pointer items-center gap-2 text-[0.72rem] text-muted"
+                      >
+                        <input
+                          type="checkbox"
+                          className="accent-[#e9b872]"
+                          checked={(draft.also_languages ?? []).includes(item.id)}
+                          onChange={(event) =>
+                            patch({ also_languages: event.target.checked ? [item.id] : [] })
+                          }
+                        />
+                        Also make new episodes in {item.label}
+                      </label>
+                    ))}
                   </div>
                   <div>
                     <label className="label" htmlFor="series-cadence">

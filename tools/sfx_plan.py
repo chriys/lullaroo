@@ -15,12 +15,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.script_format import UPPER, one_line_speeches
 from memory.models import SFXCue, SFXPlan
 
 SCENE_RE = re.compile(r"^\s*\[\s*SCENE\b([^\]]*)\]\s*$", re.IGNORECASE)
 CUE_RE = re.compile(r"^\s*[\(\[]\s*SFX\s*:\s*(.+?)\s*[\)\]]\s*$", re.IGNORECASE)
 BARE_CUE_RE = re.compile(r"^\s*SFX\s*:\s*(.+?)\s*$", re.IGNORECASE)
-SPEAKER_RE = re.compile(r"^([A-Z][A-Z0-9 .'\-]{1,34}):\s*(.+)$")
+SPEAKER_RE = re.compile(rf"^([{UPPER}][{UPPER}0-9 .'\-]{{1,34}}):\s*(.+)$")
 HEADING_RE = re.compile(r"^\s*#")
 PAREN_RE = re.compile(r"^\s*\(.*\)\s*$")
 WORD_RE = re.compile(r"[a-z0-9']+")
@@ -91,7 +92,7 @@ def parse_script(script: str) -> ParsedScript:
     location = ""
     total_words = 0
 
-    for raw_line in script.splitlines():
+    for raw_line in one_line_speeches(script).splitlines():
         line = raw_line.strip()
         if not line:
             continue
