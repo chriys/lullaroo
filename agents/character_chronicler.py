@@ -54,7 +54,7 @@ async def run(
         return demo_evolution(characters, script)
 
     user = f"""SERIES BIBLE
-{series_block(series)}
+{series_block(series, with_story=False)}
 
 CHARACTER BIBLE GOING INTO THIS EPISODE
 {characters_block(characters)}

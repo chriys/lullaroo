@@ -229,7 +229,8 @@ def series_card(
         "tone": bible.get("tone") or "",
         "rating": bible.get("rating") or "PG-13",
         "engine_id": bible.get("engine_id") or "custom",
-        "engine_name": (engine or {}).get("name") or "Custom engine",
+        "engine_name": (engine or {}).get("name")
+        or ("Own story" if bible.get("source_story") else "Custom engine"),
         "audience": bible.get("audience") or "Gen Z · 18–24",
         "platform": bible.get("platform") or "Serialized audio drama",
         "format": bible.get("format") or "Daily audio drama",

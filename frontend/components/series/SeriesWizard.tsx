@@ -7,6 +7,7 @@ import {
   Check,
   Flame,
   Heart,
+  PenLine,
   RefreshCw,
   Sparkles,
   Wand2,
@@ -26,9 +27,14 @@ import { cn, pluralize } from "@/lib/format";
 import { SERIES_LANGUAGES, type GenreEngine, type SeriesConcept, type SeriesLanguage } from "@/lib/types";
 
 const STEPS = ["Engine", "Shape", "Concepts", "Greenlight"];
+const STORY_STEPS = ["Your story", "Shape", "Check", "Greenlight"];
+
+const STORY_MIN = 80;
+const STORY_MAX = 12000;
 
 const LENGTHS = [10, 12, 15, 18, 20, 25];
 const SEASONS = [6, 8, 10, 12];
+const STORY_SEASONS = [1, 2, 3, 4, 6, 8];
 
 export function SeriesWizard() {
   const router = useRouter();
@@ -39,6 +45,10 @@ export function SeriesWizard() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [step, setStep] = useState(0);
+  const [mode, setMode] = useState<"engine" | "story">("engine");
+  const own = mode === "story";
+  const [story, setStory] = useState("");
+  const [storyTitle, setStoryTitle] = useState("");
   const [engineId, setEngineId] = useState("");
   const [audience, setAudience] = useState("Gen Z · 18–24");
   const [platform, setPlatform] = useState("Serialized audio drama");
@@ -109,7 +119,47 @@ export function SeriesWizard() {
     setConcepts([]);
   }
 
+  function chooseMode(next: "engine" | "story") {
+    if (next === mode) return;
+    setMode(next);
+    setConcepts([]);
+    setActionError(null);
+    if (next === "story") {
+      setAudience("Everyone");
+      setLength(10);
+      setSeasonLength(1);
+    } else {
+      setAudience("Gen Z · 18–24");
+      if (engine) applyEngineDefaults(engine);
+    }
+  }
+
+  async function shapeStory() {
+    setGenerating(true);
+    setActionError(null);
+    try {
+      const result = await api.shapeOwnStory({
+        story: story.trim(),
+        title: storyTitle.trim(),
+        audience,
+        platform,
+        target_length_minutes: length,
+        season_length: seasonLength,
+        notes: notes.trim(),
+        language,
+      });
+      setConcepts([result.concept]);
+      setSelected(0);
+      setStep(2);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   async function generate() {
+    if (own) return shapeStory();
     if (!engine) return;
     setGenerating(true);
     setActionError(null);
@@ -174,18 +224,22 @@ export function SeriesWizard() {
       <div className="max-w-3xl">
         <p className="eyebrow text-amber/80">New series · the greenlight room</p>
         <h1 className="display mt-3 text-[2.7rem] leading-[0.98] text-cream sm:text-[3.5rem]">
-          Pick the engine. <em className="italic text-amber-bright">Build the world.</em>
+          {own ? "Tell your story." : "Pick the engine."}{" "}
+          <em className="italic text-amber-bright">
+            {own ? "We keep it yours." : "Build the world."}
+          </em>
         </h1>
         <p className="pretty mt-3 max-w-2xl text-[0.88rem] leading-relaxed text-muted">
-          A genre engine gives the room a promise, a season question and a repeatable
-          episode loop. Choose one, shape it, then greenlight a concept into bibles.
+          {own
+            ? "Write something you lived or imagined, in your own words. The room turns it into episodes and keeps its people, events and ending as you tell them."
+            : "A genre engine gives the room a promise, a season question and a repeatable episode loop. Choose one, shape it, then greenlight a concept into bibles."}
         </p>
       </div>
 
       <KeysNotice needs={{ llm: true }} className="mt-6 max-w-3xl" />
 
       <div className="mt-8 flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-white/[0.018] p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {STEPS.map((label, index) => {
+        {(own ? STORY_STEPS : STEPS).map((label, index) => {
           const active = index === step;
           const done = index < step;
           return (
@@ -234,6 +288,101 @@ export function SeriesWizard() {
               transition={{ duration: 0.22 }}
             >
               {step === 0 ? (
+                <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
+                  {(
+                    [
+                      ["engine", "Start from a genre", "The room invents a world for you.", Wand2],
+                      ["story", "Tell my own story", "Lived or imagined, in your words.", PenLine],
+                    ] as const
+                  ).map(([id, title, hint, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={mode === id}
+                      onClick={() => chooseMode(id)}
+                      className={cn(
+                        "flex items-center gap-3 rounded-xl border p-4 text-left transition",
+                        mode === id
+                          ? "border-amber/40 bg-amber/[0.07]"
+                          : "border-white/[0.07] bg-white/[0.015] hover:border-white/15",
+                      )}
+                    >
+                      <Icon className="size-4 shrink-0 text-amber" />
+                      <span>
+                        <span className="block text-[0.86rem] text-cream">{title}</span>
+                        <span className="mt-0.5 block text-[0.68rem] text-muted">{hint}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {step === 0 && own ? (
+                <section className="panel p-5 sm:p-6">
+                  <StepHeader
+                    index="01"
+                    title="Your story"
+                    hint="Tell it as you would to a friend: who, where, what happened, how it ends. No need to write it well."
+                  />
+                  <div className="mt-6">
+                    <Choice
+                      label="Language of the episodes"
+                      options={SERIES_LANGUAGES.map((item) => ({ value: item.id, label: item.label }))}
+                      value={language}
+                      onChange={setLanguage}
+                    />
+                  </div>
+                  <div className="mt-5">
+                    <label className="label" htmlFor="own-title">
+                      Title <span className="normal-case tracking-normal">(optional)</span>
+                    </label>
+                    <input
+                      id="own-title"
+                      className="field"
+                      value={storyTitle}
+                      onChange={(event) => setStoryTitle(event.target.value)}
+                      maxLength={140}
+                      placeholder="Leave empty and the room proposes one"
+                    />
+                  </div>
+                  <div className="mt-5">
+                    <div className="flex items-baseline justify-between">
+                      <label className="label" htmlFor="own-story">
+                        The story
+                      </label>
+                      <span className="font-mono text-[0.55rem] text-faint">
+                        {story.trim().length.toLocaleString()}/{STORY_MAX.toLocaleString()}
+                      </span>
+                    </div>
+                    <textarea
+                      id="own-story"
+                      className="field min-h-[280px] resize-y leading-relaxed"
+                      value={story}
+                      onChange={(event) => setStory(event.target.value)}
+                      maxLength={STORY_MAX}
+                      placeholder="The summer I turned twelve, my grandfather took me to the lighthouse…"
+                    />
+                    {story.trim() && story.trim().length < STORY_MIN ? (
+                      <p className="mt-1.5 text-[0.68rem] text-muted">
+                        Add a few more sentences so the room has something to follow.
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="mt-6 flex justify-end border-t border-white/[0.07] pt-4">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      disabled={story.trim().length < STORY_MIN}
+                      onClick={() => setStep(1)}
+                      icon={<ArrowRight className="size-4" />}
+                    >
+                      Choose the length
+                    </Button>
+                  </div>
+                </section>
+              ) : null}
+
+              {step === 0 && !own ? (
                 <section className="panel p-5 sm:p-6">
                   <div className="flex items-start justify-between gap-4">
                     <StepHeader
@@ -326,20 +475,22 @@ export function SeriesWizard() {
                 <section className="panel p-5 sm:p-6">
                   <StepHeader
                     index="02"
-                    title="Shape the audience and the format"
+                    title={own ? "Choose the length" : "Shape the audience and the format"}
                     hint="These are defaults for every episode. The bible can change later."
                   />
-                  <div className="mt-6">
-                    <Choice
-                      label="Language — the story, dialogue and voices"
-                      options={SERIES_LANGUAGES.map((item) => ({ value: item.id, label: item.label }))}
-                      value={language}
-                      onChange={(value) => {
-                        setLanguage(value);
-                        setConcepts([]);
-                      }}
-                    />
-                  </div>
+                  {own ? null : (
+                    <div className="mt-6">
+                      <Choice
+                        label="Language — the story, dialogue and voices"
+                        options={SERIES_LANGUAGES.map((item) => ({ value: item.id, label: item.label }))}
+                        value={language}
+                        onChange={(value) => {
+                          setLanguage(value);
+                          setConcepts([]);
+                        }}
+                      />
+                    </div>
+                  )}
                   <div className="mt-5 grid gap-5 sm:grid-cols-2">
                     <div>
                       <label className="label" htmlFor="series-audience">
@@ -375,18 +526,23 @@ export function SeriesWizard() {
                       onChange={setLength}
                     />
                     <Choice
-                      label="Season length"
-                      options={SEASONS.map((value) => ({ value, label: `${value} eps` }))}
+                      label={own ? "Told in" : "Season length"}
+                      options={(own ? STORY_SEASONS : SEASONS).map((value) => ({
+                        value,
+                        label: value === 1 ? "1 ep" : `${value} eps`,
+                      }))}
                       value={seasonLength}
                       onChange={setSeasonLength}
                     />
                   </div>
 
-                  <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                    <Slider label="Heat" value={heat} onChange={setHeat} icon={<Flame className="size-3" />} />
-                    <Slider label="Tension" value={tension} onChange={setTension} icon={<Sparkles className="size-3" />} />
-                    <Slider label="Humour" value={humor} onChange={setHumor} icon={<Heart className="size-3" />} />
-                  </div>
+                  {own ? null : (
+                    <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                      <Slider label="Heat" value={heat} onChange={setHeat} icon={<Flame className="size-3" />} />
+                      <Slider label="Tension" value={tension} onChange={setTension} icon={<Sparkles className="size-3" />} />
+                      <Slider label="Humour" value={humor} onChange={setHumor} icon={<Heart className="size-3" />} />
+                    </div>
+                  )}
 
                   <div className="mt-6">
                     <label className="label" htmlFor="series-notes">
@@ -398,7 +554,11 @@ export function SeriesWizard() {
                       value={notes}
                       onChange={(event) => setNotes(event.target.value)}
                       maxLength={2000}
-                      placeholder="A setting, a lead dynamic, a thing you are tired of seeing…"
+                      placeholder={
+                        own
+                          ? "What matters most to you, what to keep discreet, the mood you want…"
+                          : "A setting, a lead dynamic, a thing you are tired of seeing…"
+                      }
                     />
                   </div>
 
@@ -418,7 +578,13 @@ export function SeriesWizard() {
                       onClick={() => void generate()}
                       icon={!generating ? <Wand2 className="size-4" /> : undefined}
                     >
-                      {generating ? "The room is imagining…" : "Generate three concepts"}
+                      {own
+                        ? generating
+                          ? "The room is reading…"
+                          : "Prepare my story"
+                        : generating
+                          ? "The room is imagining…"
+                          : "Generate three concepts"}
                     </Button>
                   </div>
                   {actionError ? (
@@ -432,8 +598,12 @@ export function SeriesWizard() {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <StepHeader
                       index="03"
-                      title="Choose the concept"
-                      hint="Three different angles on the same engine. Pick the one with the sharpest promise."
+                      title={own ? "Is this your story?" : "Choose the concept"}
+                      hint={
+                        own
+                          ? "Check the people, the facts and how it is split into episodes. Go back to correct the story, or edit everything later in the bibles."
+                          : "Three different angles on the same engine. Pick the one with the sharpest promise."
+                      }
                     />
                     <Button
                       variant="ghost"
@@ -465,10 +635,10 @@ export function SeriesWizard() {
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono text-[0.44rem] uppercase tracking-[0.14em] text-amber/70">
-                                  Concept {index + 1}
+                                  {own ? "Your story" : `Concept ${index + 1}`}
                                 </span>
                                 <span className="font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint">
-                                  {item.engine_id}
+                                  {own ? item.genre : item.engine_id}
                                 </span>
                               </div>
                               <p className="display mt-1.5 text-[1.45rem] leading-tight text-cream">
@@ -481,7 +651,9 @@ export function SeriesWizard() {
                                 {item.premise}
                               </p>
                             </div>
-                            <ScoreRing score={item.scores.overall} size={58} label="fit" />
+                            {item.scores ? (
+                              <ScoreRing score={item.scores.overall} size={58} label="fit" />
+                            ) : null}
                           </div>
                           <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/[0.06] pt-2.5">
                             {item.tropes.slice(0, 5).map((trope) => (
@@ -516,7 +688,7 @@ export function SeriesWizard() {
                       onClick={() => setStep(3)}
                       icon={<ArrowRight className="size-4" />}
                     >
-                      Greenlight this world
+                      {own ? "Yes, that is my story" : "Greenlight this world"}
                     </Button>
                   </div>
                 </section>
@@ -540,7 +712,9 @@ export function SeriesWizard() {
                           {concept.promise}
                         </p>
                       </div>
-                      <ScoreRing score={concept.scores.overall} size={78} label="fit" />
+                      {concept.scores ? (
+                        <ScoreRing score={concept.scores.overall} size={78} label="fit" />
+                      ) : null}
                     </div>
                     <div className="mt-5 grid gap-4 border-t border-white/[0.08] pt-4 sm:grid-cols-2">
                       <div>
@@ -564,7 +738,7 @@ export function SeriesWizard() {
                         >
                           <p className="text-[0.8rem] text-cream">{lead.name}</p>
                           <p className="mt-0.5 font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint">
-                            {lead.archetype} · {lead.age}
+                            {[lead.archetype, lead.age].filter(Boolean).join(" · ")}
                           </p>
                           <p className="pretty mt-1.5 line-clamp-2 text-[0.66rem] leading-relaxed text-muted">
                             {lead.chemistry}
@@ -637,28 +811,32 @@ export function SeriesWizard() {
               <div className="relative">
                 <p className="eyebrow text-amber/80">The greenlight</p>
                 <h2 className="display mt-2 text-[1.5rem] leading-tight text-cream">
-                  {concept?.title || engine?.name || "Choose an engine"}
+                  {concept?.title || (own ? storyTitle || "Your story" : engine?.name || "Choose an engine")}
                 </h2>
                 <p className="mt-1.5 text-[0.7rem] text-muted">
-                  {engine?.genre || "The room is waiting"} · {length} min ·{" "}
-                  {seasonLength} episodes
+                  {own ? "Own story" : engine?.genre || "The room is waiting"} · {length} min ·{" "}
+                  {pluralize(seasonLength, "episode")}
                 </p>
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div className={cn("mt-4 flex flex-wrap gap-2", own && "hidden")}>
                   <MiniPill icon={<Flame className="size-2.5" />} label={`Heat ${heat}`} />
                   <MiniPill icon={<Sparkles className="size-2.5" />} label={`Tension ${tension}`} />
                   <MiniPill icon={<Heart className="size-2.5" />} label={`Humour ${humor}`} />
                 </div>
                 <p className="pretty mt-4 text-[0.72rem] leading-relaxed text-cream/60">
-                  {concept?.promise || engine?.promise || "Pick the promise you want to keep."}
+                  {concept?.promise ||
+                    (own
+                      ? "Its people, events, order and ending stay as you tell them."
+                      : engine?.promise || "Pick the promise you want to keep.")}
                 </p>
               </div>
             </div>
             <div className="p-4">
               <p className="font-mono text-[0.46rem] uppercase leading-relaxed tracking-[0.12em] text-faint/70">
-                Genre engines are curated hypotheses, not viral guarantees. The room still
-                has to earn the hook, the chemistry and the cliffhanger.
+                {own
+                  ? "The story is sent to your writing model to prepare the episodes. If it is about real people, change the names they would not want to hear."
+                  : "Genre engines are curated hypotheses, not viral guarantees. The room still has to earn the hook, the chemistry and the cliffhanger."}
               </p>
-              {lastReviewed ? (
+              {lastReviewed && !own ? (
                 <p className="mt-2 font-mono text-[0.42rem] uppercase tracking-[0.12em] text-faint/50">
                   Catalog reviewed {lastReviewed}
                 </p>
@@ -818,9 +996,11 @@ function ConceptDetail({ concept }: { concept: SeriesConcept }) {
           </p>
         </div>
         <div>
-          <p className="eyebrow text-amber/80">Why it can travel</p>
+          <p className="eyebrow text-amber/80">
+            {concept.source_story ? "Tone and audience" : "Why it can travel"}
+          </p>
           <p className="pretty mt-1.5 text-[0.74rem] leading-relaxed text-cream/70">
-            {concept.why_now}
+            {concept.source_story ? concept.tone : concept.why_now}
           </p>
           <p className="mt-2 font-mono text-[0.44rem] uppercase tracking-[0.1em] text-faint">
             {concept.audience} · {concept.platform}
@@ -834,7 +1014,7 @@ function ConceptDetail({ concept }: { concept: SeriesConcept }) {
           <div key={lead.name} className="rounded-xl border border-white/[0.07] bg-white/[0.015] p-3">
             <p className="text-[0.8rem] text-cream">{lead.name}</p>
             <p className="mt-0.5 font-mono text-[0.42rem] uppercase tracking-[0.1em] text-faint">
-              {lead.role} · {lead.age} · {lead.archetype}
+              {[lead.role, lead.age, lead.archetype].filter(Boolean).join(" · ")}
             </p>
             <p className="mt-1.5 text-[0.66rem] leading-relaxed text-muted">{lead.chemistry}</p>
           </div>
@@ -856,7 +1036,7 @@ function ConceptDetail({ concept }: { concept: SeriesConcept }) {
           </ol>
         </div>
         <div>
-          <p className="eyebrow">World rules</p>
+          <p className="eyebrow">{concept.source_story ? "Facts to respect" : "World rules"}</p>
           <ul className="mt-2 space-y-1.5">
             {concept.world_rules.map((rule) => (
               <li key={rule} className="flex gap-2 text-[0.66rem] leading-relaxed text-muted">

@@ -127,7 +127,7 @@ async def run(
         mode_block = "Each character has their own voice; the narrator stays steady.\n"
 
     user = f"""SERIES BIBLE (tone)
-{series_block(series)}
+{series_block(series, with_story=False)}
 
 {mode_block}PERFORMANCE VOCABULARY
 {PERFORMANCE_VOCABULARY}

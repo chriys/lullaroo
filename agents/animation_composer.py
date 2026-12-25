@@ -33,7 +33,7 @@ async def run(
         )
 
     user = f"""SERIES BIBLE
-{series_block(series)}
+{series_block(series, with_story=False)}
 
 CHARACTER LOOKS
 {characters_block(characters)}

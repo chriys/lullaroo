@@ -128,6 +128,13 @@ def _preserve_series_metadata(updated: SeriesBible, current: SeriesBible) -> Ser
     for field in SERIES_METADATA_FIELDS:
         if field not in updated.model_fields_set:
             setattr(updated, field, getattr(current, field))
+    # The director's own choices: an agent never changes these.
+    for field in ("narrator_voices", "also_languages", "translated_from", "source_story"):
+        setattr(updated, field, getattr(current, field))
+    if current.source_story:
+        # The arc says which part of the story each episode tells.
+        updated.season_arc = list(current.season_arc)
+        updated.season_length = current.season_length
     return updated
 
 

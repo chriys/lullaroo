@@ -400,6 +400,7 @@ export interface SeriesBible {
   title: string;
   language?: SeriesLanguage;
   narrator_voices?: Partial<Record<TTSProviderId, string>>;
+  source_story?: string;
   also_languages?: SeriesLanguage[];
   translated_from?: string;
   logline: string;
@@ -560,7 +561,9 @@ export interface SeriesConcept {
   voice_signature: string;
   why_now: string;
   content_notes: string;
-  scores: ConceptScores;
+  /** Missing when the story is the director's own: there is nothing to score. */
+  scores?: ConceptScores | null;
+  source_story?: string;
 }
 
 export interface ConceptIdeasInput {
@@ -574,6 +577,17 @@ export interface ConceptIdeasInput {
   humor: number;
   notes: string;
   language?: SeriesLanguage;
+}
+
+export interface OwnStoryInput {
+  story: string;
+  title: string;
+  audience: string;
+  platform: string;
+  target_length_minutes: number;
+  season_length: number;
+  notes: string;
+  language: SeriesLanguage;
 }
 
 export type SeriesLanguage = "en" | "fr";

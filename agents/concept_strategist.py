@@ -332,6 +332,7 @@ def concept_to_bible(concept: SeriesConcept) -> SeriesBible:
         humor=concept.humor,
         world_rules=concept.world_rules,
         season_arc=concept.season_arc,
+        source_story=concept.source_story,
         motifs=concept.motifs,
         continuity_ledger=[],
         updated_at=now_iso(),
@@ -351,6 +352,7 @@ def _voice_for(name: str) -> str:
 def concept_to_characters(concept: SeriesConcept) -> CharacterBible:
     characters: list[Character] = []
     used: set[str] = set()
+    own_story = bool(concept.source_story)
     for lead in concept.leads:
         base_id = slugify(lead.name, fallback="lead")
         character_id = base_id
@@ -361,8 +363,14 @@ def concept_to_characters(concept: SeriesConcept) -> CharacterBible:
         used.add(character_id)
         others = [item for item in concept.leads if item.name != lead.name]
         relationships = {
-            slugify(other.name, fallback="lead"): other.chemistry for other in others
+            slugify(other.name, fallback="lead"): other.chemistry
+            for other in others
+            if other.chemistry
         }
+        invented_speech = (
+            f"Speaks like {lead.archetype.lower()}; wants {lead.want.lower()} "
+            "and protects the want with a different answer every time."
+        )
         characters.append(
             Character(
                 id=character_id,
@@ -371,15 +379,17 @@ def concept_to_characters(concept: SeriesConcept) -> CharacterBible:
                 age=lead.age,
                 archetype=lead.archetype,
                 voice=_voice_for(lead.name),
-                speech_patterns=(
-                    f"Speaks like {lead.archetype.lower()}; wants {lead.want.lower()} "
-                    "and protects the want with a different answer every time."
-                ),
+                speech_patterns=lead.speech if own_story else invented_speech,
                 desire=lead.want,
-                fear="Being truly known by the one person who can see the whole pattern.",
+                # Nothing is invented about the people of the director's own story.
+                fear=""
+                if own_story
+                else "Being truly known by the one person who can see the whole pattern.",
                 secret=lead.secret,
                 relationships=relationships,
-                arc_state="At the opening of the season: still certain they are the reasonable one.",
+                arc_state=""
+                if own_story
+                else "At the opening of the season: still certain they are the reasonable one.",
                 visual_prompt=(
                     f"{concept.visual_signature} — {lead.name}, {lead.archetype}, "
                     "cinematic 35mm, production still, no text"
@@ -389,7 +399,7 @@ def concept_to_characters(concept: SeriesConcept) -> CharacterBible:
     return CharacterBible(
         characters=characters,
         dynamics=[
-            *[lead.chemistry for lead in concept.leads[:2]],
+            *[lead.chemistry for lead in concept.leads[:2] if lead.chemistry],
             f"The season question binds them: {concept.season_question}",
         ],
         updated_at=now_iso(),

@@ -61,6 +61,17 @@ class ConceptIdeasRequest(BaseModel):
     language: Literal["en", "fr"] = "en"
 
 
+class OwnStoryRequest(BaseModel):
+    story: str = Field(min_length=80, max_length=12000)
+    title: str = Field(default="", max_length=140)
+    audience: str = Field(default="Everyone", min_length=2, max_length=120)
+    platform: str = Field(default="Serialized audio drama", min_length=2, max_length=120)
+    target_length_minutes: int = Field(default=10, ge=5, le=30)
+    season_length: int = Field(default=1, ge=1, le=24)
+    notes: str = Field(default="", max_length=2000)
+    language: Literal["en", "fr"] = "en"
+
+
 class CreateSeriesRequest(BaseModel):
     concept: SeriesConcept
     tts_provider: Literal["elevenlabs", "google_chirp3"] | None = None

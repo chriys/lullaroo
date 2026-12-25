@@ -75,6 +75,9 @@ def flatten(bible: SeriesBible, characters: CharacterBible) -> dict[str, str]:
     for field in BIBLE_LISTS:
         for index, value in enumerate(getattr(bible, field)):
             add(f"b.{field}.{index}", value)
+    # Paragraph by paragraph, so a long story still fits in small calls.
+    for index, paragraph in enumerate(bible.source_story.split("\n")):
+        add(f"b.source_story.{index}", paragraph)
     for c_index, character in enumerate(characters.characters):
         for field in CHARACTER_TEXT:
             add(f"c.{c_index}.{field}", getattr(character, field))
@@ -104,6 +107,10 @@ def apply(
     for field in BIBLE_LISTS:
         values = getattr(bible, field)
         setattr(bible, field, [get(f"b.{field}.{i}", v) for i, v in enumerate(values)])
+    paragraphs = bible.source_story.split("\n")
+    bible.source_story = "\n".join(
+        get(f"b.source_story.{i}", paragraph) for i, paragraph in enumerate(paragraphs)
+    )
     for c_index, character in enumerate(characters.characters):
         for field in CHARACTER_TEXT:
             setattr(character, field, get(f"c.{c_index}.{field}", getattr(character, field)))
